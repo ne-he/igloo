@@ -171,43 +171,62 @@ export default {
           'It writes and runs its own code inside a locked box (Docker sandbox).',
           'Every number is calculated twice, two different ways (pandas and DuckDB SQL).',
           'Cause-and-effect questions go to a statistics engine, never to the AI.',
+        ], links: [
+          { label: 'LIVE', url: 'https://agentic-verdict-sand.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/agentic_verdict' },
         ] },
         { label: 'FINSIGHT V2', lines: [
           'Answers questions about company annual reports (SEC 10-K filings).',
           'Points to the exact section it used, or says it cannot answer.',
           'Tested: right source found 18/18 (top 6), off-topic questions refused 4/4, zero wrong refusals.',
+        ], links: [
+          { label: 'LIVE', url: 'https://finsight-v2-nine.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/finsight-v2' },
         ] },
         { label: 'ASK NEMI', lines: [
           'A chatbot about me. You ask, instead of reading a CV.',
           'It searches my own notes and shows where each answer came from.',
           'Built with Gemini, Supabase pgvector, hybrid search and a confidence check.',
+        ], links: [
+          { label: 'LIVE', url: 'https://web-portofolio-rag.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/web_portofolio_RAG' },
         ] },
         { label: 'PHISHGUARD V2', lines: [
           'Checks whether a website link is a phishing scam.',
           'Blocklist, allowlist, then a small AI model (MiniLM + 20 link features).',
           'On 1,000 test links: 95.70% accuracy, 95.80% recall. 37 automated tests.',
+        ], links: [
+          { label: 'LIVE', url: 'https://url-detection-one.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/URL_Detection' },
         ] },
         { label: 'FEATURE STORE MVP', lines: [
           'Keeps shopper data ready for AI models in an online store.',
           '23 features per user, PostgreSQL for history and Redis for live use.',
           'Serves one user in about 22 ms. Drift dashboard, 174 tests, 95% coverage.',
+        ], links: [
+          { label: 'LIVE', url: 'https://ne-he-feature-store-mvp.hf.space' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/Feature_shopz' },
         ] },
         { label: 'WASTE CLASSIFIER', lines: [
           'Sorts photos of trash by type.',
           'Three image models compared on TrashNet in PyTorch.',
           'ResNet50 won: 91.6% accuracy (macro AUC 0.99). The live demo shows where it looks (Grad-CAM).',
+        ], links: [
+          { label: 'LIVE', url: 'https://deep-learning-imageclassif.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/Deep_Learning_imageclassif' },
         ] },
         { label: 'ICEBERG', lines: [
           'My 3D website CV.',
           'React Three Fiber, Blender models made with an AI agent pipeline, real-time ice refraction.',
           'The Ask Nemi chat is built in.',
+        ], links: [
+          { label: 'LIVE', url: 'https://ice-nemi.vercel.app' },
+          { label: 'GITHUB', url: 'https://github.com/ne-he/icee' },
         ] },
       ],
+      // link live + GitHub sekarang per projek (di bawah tiap blok), di sini tinggal semua kode
       links: [
-        { label: 'VERDICT', url: 'https://agentic-verdict-sand.vercel.app' },
-        { label: 'FINSIGHT', url: 'https://finsight-v2-nine.vercel.app' },
-        { label: 'ASK NEMI', url: 'https://web-portofolio-rag.vercel.app' },
-        { label: 'GH', url: 'https://github.com/ne-he' },
+        { label: 'ALL CODE', url: 'https://github.com/ne-he' },
       ],
     },
   ],

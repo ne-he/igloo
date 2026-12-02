@@ -106,7 +106,10 @@ describe('tata letak panel detail', () => {
       for (const p of content.projects) {
         const L = layoutPanel(font, p, w, h)
         expect(L.links.chips.length).toBe(p.links.length)
-        for (const c of L.links.chips) {
+        // semua chip (link per projek + blok LINKS) tetap di dalam kolom dan bisa di-tap
+        const perBlock = (p.blocks || []).reduce((n, bl) => n + (bl.links || []).filter((l) => l.url).length, 0)
+        expect(L.chips.length).toBe(perBlock + p.links.length)
+        for (const c of L.chips) {
           expect(c.x).toBeGreaterThanOrEqual(0)
           expect(c.x + c.width).toBeLessThanOrEqual(L.colW + 1e-6)
           expect(c.rect.x0).toBeLessThan(c.x)
@@ -116,7 +119,9 @@ describe('tata letak panel detail', () => {
         }
       }
     }
-    const rows = new Set(layoutPanel(font, content.projects[2], 375, 812).links.chips.map((c) => c.y))
+    // banyak link di ponsel: pindah baris (data uji, link projek asli cuma 1 sampai 2 per baris)
+    const many = { ...content.projects[2], links: ['VERDICT', 'FINSIGHT', 'ASK NEMI', 'PHISHGUARD', 'GH'].map((label) => ({ label, url: 'https://example.com' })) }
+    const rows = new Set(layoutPanel(font, many, 375, 812).links.chips.map((c) => c.y))
     expect(rows.size).toBeGreaterThan(1)
   })
 
@@ -139,5 +144,27 @@ describe('tata letak panel detail', () => {
     const L = layoutPanel(font, content.projects[1], 1024, 768)
     expect(L.lane.x).toBeLessThan(L.colX)
     expect(L.lane.x + L.lane.w).toBeGreaterThan(L.colX + L.colW)
+  })
+})
+
+describe('link per projek (Des 2026)', () => {
+  it('tiap projek punya LIVE + GITHUB, chip-nya di bawah butir bloknya dan di atas garis blok berikutnya', () => {
+    const p = content.projects.find((x) => x.slug === 'projects')
+    for (const b of p.blocks) {
+      expect(b.links.map((l) => l.label)).toEqual(['LIVE', 'GITHUB'])
+      for (const l of b.links) expect(l.url).toMatch(/^https:\/\//)
+    }
+    for (const [w, h] of [[1600, 900], [375, 812]]) {
+      const L = layoutPanel(font, p, w, h)
+      L.blocks.forEach((bl, i) => {
+        expect(bl.chips.length).toBe(2)
+        const lastItem = bl.items[bl.items.length - 1]
+        for (const c of bl.chips) {
+          expect(c.group).toBe(i)
+          expect(c.y).toBeGreaterThan(lastItem.y)
+          if (L.blocks[i + 1]) expect(c.rect.y1).toBeLessThan(L.blocks[i + 1].ruleY)
+        }
+      })
+    }
   })
 })

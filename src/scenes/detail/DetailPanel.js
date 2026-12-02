@@ -294,10 +294,13 @@ export class DetailPanel extends Group {
     const lb = this.linkBlock
     lb.label.visible = lb.shapes.visible = links.length > 0
     lb.label.setText(PANEL.linksLabel)
-    while (this.chips.length < links.length) this.chips.push(this._text(COLORS.chip, 80 + this.chips.length))
+    // semua link yang bisa diklik, urutan sama dengan layoutPanel().chips: per blok dulu, lalu blok LINKS
+    this.linkList = [...blocks.flatMap((b) => (b.links || []).filter((l) => l.url)), ...links]
+    const all = this.linkList
+    while (this.chips.length < all.length) this.chips.push(this._text(COLORS.chip, 80 + this.chips.length))
     this.chips.forEach((c, i) => {
-      c.visible = i < links.length
-      if (c.visible) c.setText(chipText(links[i]))
+      c.visible = i < all.length
+      if (c.visible) c.setText(chipText(all[i]))
     })
     this.scrollY = this.scrollTarget = 0
     this.layout()
@@ -351,7 +354,9 @@ export class DetailPanel extends Group {
     if (lk) {
       this._place(this.linkBlock.label, lk.label)
       writeQuads(this.linkBlock.shapes, [ruleQuad(lk.ruleY, L.colW)], L.colW)
-      lk.chips.forEach((c, i) => {
+    }
+    {
+      L.chips.forEach((c, i) => {
         this._place(this.chips[i], { x: c.x, y: c.y, size: c.size })
         const { x: ax, size: a } = c.arrow
         const ay = -c.arrow.y // baseline
@@ -409,7 +414,13 @@ export class DetailPanel extends Group {
     groups.forEach((g, i) => add([g.label, ...g.items.filter((t) => t.visible)], g.shapes, P.revealBlocks + i * P.revealStagger))
     const lb = this.linkBlock
     const at = P.revealBlocks + groups.length * P.revealStagger
-    if (lb.label.visible) add([lb.label, ...this.chips.filter((c) => c.visible)], lb.shapes, at)
+    // chip link projek muncul bersama bloknya, chip blok LINKS bersama label LINKS
+    const chipsOf = (gi) => (this.L?.chips || []).map((c, i) => (c.group === gi ? this.chips[i] : null)).filter(Boolean)
+    groups.forEach((g, i) => {
+      const cs = chipsOf(i)
+      if (cs.length) add(cs, null, P.revealBlocks + i * P.revealStagger + 0.1)
+    })
+    if (lb.label.visible) add([lb.label, ...chipsOf(-1)], lb.shapes, at)
     tl.fromTo(this.arrows.material, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: 'none' }, at + 0.2)
     this.tl = tl
   }
@@ -440,7 +451,7 @@ export class DetailPanel extends Group {
   }
 
   openLink(i) {
-    const link = this.project?.links?.[i]
+    const link = this.linkList?.[i]
     if (!link || !link.url) return false
     window.open(link.url, '_blank', 'noopener')
     return true
@@ -492,6 +503,13 @@ export class DetailPanel extends Group {
       add(sec, 'h3', b.label)
       const ul = add(sec, 'ul')
       for (const line of b.lines || []) add(ul, 'li', line)
+      for (const l of (b.links || []).filter((x) => x.url)) {
+        const a = add(add(ul, 'li'), 'a', `${b.label} ${l.label}`)
+        a.href = l.url
+        a.target = '_blank'
+        a.rel = 'noopener'
+        a.title = l.url
+      }
     }
     const links = (p.links || []).filter((l) => l.url)
     if (links.length) {

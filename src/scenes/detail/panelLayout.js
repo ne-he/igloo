@@ -45,6 +45,7 @@ export const PANEL = {
   arrowGap: 0.55, // em chip, label chip ke panah
   arrowSize: 0.62, // em chip
   bottomPad: 1.2, // em chip, ruang di bawah baris chip terakhir
+  chipsBelowItems: 2.1, // em chip: baseline butir terakhir blok ke baris chip link blok itu (LIVE / GITHUB)
   chipHit: 44, // px, tinggi minimal kotak klik chip (jari), jarak baris chip ikut supaya kotak tidak bertumpuk
   // butir: penanda kotak di kiri, teks menjorok
   indent: 1.35, // em body
@@ -82,6 +83,34 @@ export function panelSizes(width, height) {
 
 /** Teks label chip link. */
 export const chipText = (link) => `[${link.label}]`
+
+/**
+ * Satu baris chip (pindah baris kalau kolom penuh), mulai di baseline y. Mengembalikan chip + baseline terakhir.
+ * @returns {{chips: object[], y: number}}
+ */
+function chipRow(links, y, colW, C, capH, measure, group) {
+  const P = PANEL
+  let x = 0
+  let cy = y
+  const a = P.arrowSize * C
+  const hitY = Math.max(10, (P.chipHit - capH * C) / 2) // pad atas/bawah kotak klik
+  const rowH = Math.max(P.chipRow * C, P.chipHit + 4)
+  const chips = links.map((link) => {
+    const text = chipText(link)
+    const tw = measure(text, { size: C }).width
+    const w = tw + P.arrowGap * C + a
+    if (x > 0 && x + w > colW) {
+      x = 0
+      cy += rowH
+    }
+    const chip = { text, link, group, x, y: cy, size: C, textWidth: tw, width: w, arrow: { x: x + tw + P.arrowGap * C, y: cy, size: a } }
+    // kotak klik: sedikit lebih besar dari teks + panah supaya mudah di-tap
+    chip.rect = { x0: x - 6, x1: x + w + 6, y0: cy - capH * C - hitY, y1: cy + hitY }
+    x += w + P.chipGap * C
+    return chip
+  })
+  return { chips, y: cy }
+}
 
 /**
  * @param {import('../../text/MsdfFont.js').MsdfFont} font
@@ -124,6 +153,8 @@ export function layoutPanel(font, project, width, height) {
   const m = P.marker * B
   let ruleY = y + P.ruleBelowLead * B
   const blocks = []
+  const allChips = [] // urutan global (blok demi blok, lalu blok LINKS): indeks = indeks klik di DetailPanel
+  const C = sz.chip
   for (const b of project.blocks || []) {
     const labelY = ruleY + P.labelBelowRule * sz.label + capH * sz.label
     const labelLines = measure(b.label || '', labelOpts).lineCount
@@ -135,37 +166,30 @@ export function layoutPanel(font, project, width, height) {
       items.push({ text: line, x: indent, y: iy, ...iOpts, lines: n, marker: { x: 0, y: iy - capH * B * 0.5 - m / 2, size: m } })
       iy += (n - 1) * P.bodyLineHeight * B + (P.bodyLineHeight + P.itemGap) * B
     }
-    const lastBase = items.length ? iy - (P.bodyLineHeight + P.itemGap) * B : labelY
-    blocks.push({ ruleY, label: { text: b.label || '', x: 0, y: labelY, ...labelOpts, lines: labelLines }, items })
+    let lastBase = items.length ? iy - (P.bodyLineHeight + P.itemGap) * B : labelY
+    // link projek (LIVE / GITHUB) tepat di bawah butirnya, supaya bisa langsung diklik tanpa cari di akhir panel
+    let chips = []
+    const bl = (b.links || []).filter((l) => l.url)
+    if (bl.length) {
+      const row = chipRow(bl, lastBase + P.chipsBelowItems * C, colW, C, capH, measure, blocks.length)
+      chips = row.chips
+      allChips.push(...chips)
+      lastBase = row.y + 0.4 * C
+    }
+    blocks.push({ ruleY, label: { text: b.label || '', x: 0, y: labelY, ...labelOpts, lines: labelLines }, items, chips })
     ruleY = lastBase + P.ruleBelowItems * B
   }
 
   // link: blok terakhir dengan label LINKS, chip berjajar dan pindah baris kalau kolom penuh
-  const C = sz.chip
   const links = project.links || []
   let bottom = ruleY - P.ruleBelowItems * B + B * 0.5
   let linkBlock = null
   if (links.length) {
     const labelY = ruleY + P.labelBelowRule * sz.label + capH * sz.label
-    let cy = labelY + P.chipsBelowLabel * C
-    let x = 0
-    const a = P.arrowSize * C
-    const hitY = Math.max(10, (P.chipHit - capH * C) / 2) // pad atas/bawah kotak klik
-    const rowH = Math.max(P.chipRow * C, P.chipHit + 4)
-    const chips = links.map((link) => {
-      const text = chipText(link)
-      const tw = measure(text, { size: C }).width
-      const w = tw + P.arrowGap * C + a
-      if (x > 0 && x + w > colW) {
-        x = 0
-        cy += rowH
-      }
-      const chip = { text, x, y: cy, size: C, textWidth: tw, width: w, arrow: { x: x + tw + P.arrowGap * C, y: cy, size: a } }
-      // kotak klik: sedikit lebih besar dari teks + panah supaya mudah di-tap
-      chip.rect = { x0: x - 6, x1: x + w + 6, y0: cy - capH * C - hitY, y1: cy + hitY }
-      x += w + P.chipGap * C
-      return chip
-    })
+    const row = chipRow(links, labelY + P.chipsBelowLabel * C, colW, C, capH, measure, -1)
+    const chips = row.chips
+    const cy = row.y
+    allChips.push(...chips)
     linkBlock = { ruleY, label: { text: P.linksLabel, x: 0, y: labelY, ...labelOpts }, chips }
     bottom = cy + P.bottomPad * C
   }
@@ -173,5 +197,5 @@ export function layoutPanel(font, project, width, height) {
   // scroll: bagian bawah konten berhenti tepat di atas zona fade bawah
   const scrollMax = Math.max(0, bottom - (height - 2 * margin))
   const lane = { x: colX - P.lane.pad, w: colW + 2 * P.lane.pad }
-  return { sizes: sz, colW, colX, top, margin, heading, lead, blocks, links: linkBlock, bottom, scrollMax, lane }
+  return { sizes: sz, colW, colX, top, margin, heading, lead, blocks, links: linkBlock, chips: allChips, bottom, scrollMax, lane }
 }

@@ -15,7 +15,7 @@ export function quickSections(projects) {
       kicker,
       heading: p.heading || String(p.title || '').split(' ').slice(1).join(' '),
       summary: p.summary || '',
-      blocks: (p.blocks || []).map((b) => ({ label: b.label, lines: b.lines.slice() })),
+      blocks: (p.blocks || []).map((b) => ({ label: b.label, lines: b.lines.slice(), links: (b.links || []).filter((l) => l.url).map((l) => ({ label: l.label, url: l.url })) })),
       links: (p.links || []).map((l) => ({ label: l.label, url: l.url })),
     }
   })
@@ -73,6 +73,7 @@ function render() {
       sec.append(el('div', { class: 'block' }, [
         el('h3', { text: b.label }),
         el('ul', {}, b.lines.map((line) => el('li', { text: line }))),
+        ...(b.links.length ? [el('div', { class: 'links' }, b.links.map((l) => anchor(l.label, l.url)))] : []),
       ]))
     }
     if (s.links.length) sec.append(el('div', { class: 'links' }, s.links.map((l) => anchor(l.label, l.url))))
