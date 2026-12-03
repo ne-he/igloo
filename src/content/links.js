@@ -6,14 +6,15 @@
 // Link asli Nehemiah (17 Okt 2026). WhatsApp (19 Okt 2026) sama dengan kontak di situs ICEBERG miliknya
 // (icev2/src/content.js, CONTACT.whatsapp). Link pertama = dirinya sendiri. Visit-nya membuka situs ini
 // lagi dari awal (24 Okt 2026), url relatif '/' supaya ikut domain apa pun tempat situs ini di-deploy.
-// Bentuknya monogram NWJ (Nehemiah Wilhelmus Junaidi) sejak 26 Okt 2026, menggantikan avatar dada generik
-// (nehemiah_64.vol, file lama dipindah ke tools/volumes/unused supaya tidak ikut di-deploy).
+// Bentuknya logo N dan W tersambung (nw_64) sejak 3 Des 2026, pilihan Nehemiah dari 4 konsep logo. Sebelumnya
+// monogram NWJ (26 Okt 2026) dan avatar dada generik, file lamanya dipindah ke tools/volumes/unused supaya tidak
+// ikut di-deploy.
 const links = [
   {
     title: 'Nehemiah',
     url: '/',
-    volume: 'nwj_64',
-    scale: 1.2, // lebar 0.93 di skala 1.2 = sekitar 0.5 unit dunia, masih di dalam silinder clamp sim (r 0.275)
+    volume: 'nw_64',
+    scale: 1.2, // lebar 0.94 di skala 1.2 = sekitar 0.5 unit dunia, masih di dalam silinder clamp sim (r 0.275)
   },
   {
     title: 'GitHub',

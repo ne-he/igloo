@@ -3,8 +3,11 @@
 Pakai:  python tools/volumes/build_volumes.py [--res 64] [--only github,linkedin] [--out DIR] [--preview]
 
 Bentuk (ruang koordinat = uvw volume 0..1, pusat 0.5, y ke atas, jarak dalam satuan uvw):
+  - nw      : logo N dan W yang tersambung satu garis (konsep C pilihan Nehemiah, 3 Des 2026): batang kanan N
+              sekaligus awal garis W, jadi sambungannya membentuk puncak. Link pertama sejak 3 Des 2026.
   - nwj     : monogram NWJ (inisial Nehemiah Wilhelmus Junaidi), huruf sans kondensed tebal yang disusun sendiri
-              dari pita lurus dan kotak SDF 2D (tanpa file font), diekstrusi jadi lempeng. Link pertama sejak 26 Okt 2026.
+              dari pita lurus dan kotak SDF 2D (tanpa file font), diekstrusi jadi lempeng. Link pertama 26 Okt sampai
+              3 Des 2026, diganti nw. Fungsinya disimpan, file .vol-nya dipindah ke tools/volumes/unused.
   - nehemiah: avatar dada 3D generik (kepala bulat, leher, bahu), tanpa ciri wajah. Tidak dipakai links.js lagi
               sejak 26 Okt 2026 (diganti nwj), fungsi dan file nehemiah_64.vol sengaja disimpan
   - github  : GitHub mark resmi (Invertocat di lingkaran), dari path simple-icons (data path CC0), diekstrusi.
@@ -219,6 +222,48 @@ def shape_nwj(p):
     return extrude(nwj_2d(x, y), z, NWJ['half'], NWJ['round'])
 
 
+# Logo NW tersambung (3 Des 2026, konsep C). Urutan garis: batang kiri N naik, miring turun ke kaki batang kanan,
+# batang kanan naik, lalu dari puncaknya garis W turun, naik ke puncak tengah, turun, naik ke garis atas.
+# Pusat tiap garis (x, satuan bentuk) di xs: batang kiri, batang kanan, kaki W kiri, puncak tengah, kaki W kanan,
+# ujung kanan atas. Dibandingkan dulu lewat render 2D di 512 dan 64 (resolusi volume): N selebar 0.25 bikin batang
+# kanan N dan garis pertama W menyatu jadi baji tebal, N 0.21 + garis sedikit lebih tipis membuka celahnya sampai
+# hampir separuh tinggi. Varian bertitik (bulatan di atas ujung kanan, seperti gambar konsep) terbaca "NWi", dibuang.
+# Lebar total 0.94, setengah lebar 0.46 (di bawah batas silinder clamp sim, sama seperti NWJ).
+NW = dict(
+    cap=0.64,
+    xs=(0.0, 0.21, 0.43, 0.55, 0.67, 0.86),
+    stem=0.074,
+    diag=0.078,  # lebar horizontal garis miring N dan dua garis luar W
+    inner=0.068,  # lebar horizontal dua garis dalam W
+    apex=0.76,  # puncak tengah W, porsi tinggi huruf dari garis dasar
+    half=0.12,  # setengah tebal lempeng
+    round=0.03,
+)
+
+
+def nw_2d(x, y, P=NW):
+    """SDF 2D logo NW tersambung, dipusatkan di x = 0 dan y = 0."""
+    H, S, D, Di = P['cap'] / 2, P['stem'], P['diag'], P['inner']
+    x0 = -(P['xs'][0] + P['xs'][-1]) / 2
+    a, b, f1, m, f2, e = (x0 + v for v in P['xs'])
+    ya = -H + P['apex'] * 2 * H
+    stems = np.minimum(sd_box2(x, y, a, 0, S / 2, H), sd_box2(x, y, b, 0, S / 2, H))
+    # tepi luar garis miring rata dengan tepi batang di garis atas / dasar
+    n_diag = band(x, y, (a - S / 2 + D / 2, H), (b + S / 2 - D / 2, -H), D)
+    w_left = band(x, y, (b + S / 2 - D / 2, H), (f1, -H), D)
+    w_right = band(x, y, (f2, -H), (e, H), D)
+    w_in = np.minimum(band(x, y, (f1, -H), (m, ya), Di), band(x, y, (m, ya), (f2, -H), Di))
+    outer = np.maximum(np.minimum.reduce([n_diag, w_left, w_right]), np.abs(y) - H)
+    w_in = np.maximum(w_in, np.maximum(-H - y, y - ya))  # puncak tengah dipotong rata
+    return np.minimum.reduce([stems, outer, w_in])
+
+
+def shape_nw(p):
+    """Logo NW tersambung, diekstrusi jadi lempeng setebal 0.24, muka di bidang XY seperti logo lain."""
+    x, y, z = p[..., 0], p[..., 1], p[..., 2]
+    return extrude(nw_2d(x, y), z, NW['half'], NW['round'])
+
+
 def shape_github(p):
     """GitHub mark: cakram setebal 0.18 dengan siluet kucing dilubangi tembus (path resmi)."""
     x, y, z = p[..., 0], p[..., 1], p[..., 2]
@@ -277,7 +322,8 @@ def shape_email(p):
 
 
 SHAPES = {
-    'nwj': shape_nwj,
+    'nw': shape_nw,
+    'nwj': shape_nwj,  # lama, tidak dipakai links.js (lihat docstring)
     'nehemiah': shape_nehemiah,  # lama, tidak dipakai links.js (lihat docstring)
     'github': shape_github,
     'linkedin': shape_linkedin,
