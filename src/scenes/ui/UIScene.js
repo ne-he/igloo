@@ -13,8 +13,10 @@ import { FactLabel } from './FactLabel.js'
 import { ScrollCue } from './ScrollCue.js'
 import { SectionIndex } from './SectionIndex.js'
 import { ScrollGuide } from './ScrollGuide.js'
-import { TopLinks } from './TopLinks.js'
+import { TopLinks, TOP_LINKS } from './TopLinks.js'
 import content from '../../content/content.js'
+
+const TOP_LINK_CLEARANCE = 14 // px CSS, jarak minimal pelat tombol cepat ke ujung kanan wordmark
 
 // Scene UI (blueprint 4.1 dan 5.6): kamera orthographic dalam piksel CSS, origin kiri atas.
 // Dirender Engine setelah composite tanpa clear, jadi kena bloom tapi TIDAK kena transisi scene.
@@ -215,13 +217,20 @@ export class UIScene extends Scene {
     this.sectionIndex.resize(L.index)
     // tombol cepat: rata kanan dengan margin yang sama dengan blok Sound, setinggi tengah logo
     const lb = t.logo.box
-    const topSize = L.sound.size
-    this.topLinks.resize({
+    const topSpec = (size) => ({
       right: width - L.sound.x,
-      baseline: Math.round(-(t.logo.position.y + lb.y) + lb.height / 2 + (this.font.capHeight * topSize) / 2),
-      size: topSize,
+      baseline: Math.round(-(t.logo.position.y + lb.y) + lb.height / 2 + (this.font.capHeight * size) / 2),
+      size,
       minHit: L.touch ? TOUCH_TARGET : 0,
     })
+    const topSize = L.sound.size
+    this.topLinks.resize(topSpec(topSize))
+    // layar sangat sempit (320 px): "[ CV ]" + "[ QUICK PROFILE ]" bisa menabrak wordmark, jadi dikecilkan
+    // seperlunya. Lebar tombol sebanding ukuran teks (jarak dan pelat dalam em), jadi cukup satu skala.
+    const logoRight = L.logo.x + this._measures.logoWidthEm * L.logo.size
+    const room = width - L.sound.x - logoRight - TOP_LINK_CLEARANCE
+    const need = width - L.sound.x - this.topLinks.boxRect.x0 + 2 * TOP_LINKS.pad * topSize
+    if (need > room && room > 0) this.topLinks.resize(topSpec(topSize * (room / need)))
     this._layoutClose(width)
     this._layoutSound()
     this.factLabel.resize(width, height, L.sound.size)

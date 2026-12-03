@@ -38,7 +38,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'out')
 
-READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden")'
+READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready'
 
 STATE_JS = """
 (() => {

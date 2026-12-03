@@ -54,7 +54,7 @@ export function uiBreakpoint(width, height) {
 
 /**
  * Zona baris UI atas yang tidak boleh ditutup label 3D (logo kiri atas, tombol cepat kanan atas), px CSS y ke bawah.
- * Lebar tombol cepat diperkirakan 15 em teks UI ("[ CV ]" + jarak + "[ QUICK VIEW ]" + pelat), cukup longgar.
+ * Lebar tombol cepat diperkirakan 17 em teks UI ("[ CV ]" + jarak + "[ QUICK PROFILE ]" + pelat), cukup longgar.
  * Dipakai label kristal (Labels.js): di ponsel landscape judul PROJECTS sempat naik menutup logo.
  */
 export function uiTopZones(width, height) {
@@ -63,7 +63,7 @@ export function uiTopZones(width, height) {
   const y1 = B.top + B.logo * UI_RATIOS.logoAspect + 14
   return [
     { x0: 0, x1: B.left + B.logo + 8, y0: 0, y1 },
-    { x0: width - B.left - 15 * B.text - 8, x1: width, y0: 0, y1 },
+    { x0: width - B.left - 17 * B.text - 8, x1: width, y0: 0, y1 },
   ]
 }
 

@@ -81,6 +81,10 @@ def one_run(p, url, net, cpu, mobile):
             cdp.send('Emulation.setCPUThrottlingRate', {'rate': cpu})
         pg.goto(url, wait_until='commit')
         pg.wait_for_function('document.getElementById("loader").classList.contains("hidden")', timeout=240000)
+        try:  # build lama (sebelum muat bertahap) tidak punya mark boot:ready
+            pg.wait_for_function('performance.getEntriesByName("boot:ready").length > 0', timeout=30000)
+        except Exception:
+            pass
         pg.wait_for_timeout(300)
         d = pg.evaluate(COLLECT_JS)
         d['errors'] = errs
@@ -109,6 +113,9 @@ def phases(d):
         'init_end': m.get('init:end'),
         'loader_finish': m.get('loader:finish'),
         'loader_hidden': m.get('loader:hidden'),
+        # muat bertahap (Des 2026): scene yang ditunda siap, scroll boleh dibuka
+        'rest_built': m.get('rest:built'),
+        'boot_ready': m.get('boot:ready'),
         'n_requests': len(res) + 1,
         'kb_initial': sum(r['transfer'] for r in initial) / 1024 + sum(r['transfer'] for r in js) / 1024,
         'kb_js': sum(r['transfer'] for r in js) / 1024,
@@ -161,6 +168,8 @@ ROWS = [
     ('loader_finish', 'loader.finish()'),
     ('loader_tail', '  ekor animasi loader'),
     ('loader_hidden', 'LOADER HILANG'),
+    ('rest_built', 'scene tunda terbangun (rest:built)'),
+    ('boot_ready', 'semua siap, scroll boleh buka'),
     ('longtask_during_assets', 'longtask selama fase aset'),
     ('n_requests', 'jumlah request'),
     ('kb_initial', 'kB transfer muatan awal'),

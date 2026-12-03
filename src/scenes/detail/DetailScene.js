@@ -66,7 +66,7 @@ export class DetailScene extends BaseScene {
     const names = Array.from({ length: CRYSTAL_COUNT }, (_, t) => t + 1)
     const [geos, maps, perlin] = await Promise.all([
       Promise.all(names.map((n) => loadGeometry(`inner${n}`))),
-      Promise.all(names.map((n) => loadTexture(`inner${n}_dark_color.webp`, 'srgb').then(noFlip))),
+      Promise.all(names.map((n) => loadTexture(`inner${n}_dark_color.webp`, 'srgb-noflip').then(noFlip))),
       loadTexture('perlin.png', 'repeat'),
     ])
     this.sim = new MouseSim(engine.renderer)

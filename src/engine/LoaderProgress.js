@@ -26,7 +26,7 @@ const TIMING = {
   normal: { stagger: 70, land: 420, settle: 170 },
   fast: { stagger: 35, land: 150, settle: 80 },
 }
-const HOLD = 240 // nama utuh ditahan sebelum pudar (transisi opacity 0.75 s di index.html)
+const HOLD = 150 // nama utuh ditahan sebelum pudar (transisi opacity 0.75 s di index.html)
 const TAIL_MAX = 3000 // pengaman: rAF berhenti di tab tersembunyi, loader tetap hilang lewat timer
 
 const ENC = 0 // terenkripsi: glyph redup berganti terus, kolom hujan jatuh ke slot

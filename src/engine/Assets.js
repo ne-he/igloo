@@ -1,5 +1,5 @@
 import {
-  TextureLoader, FileLoader, SRGBColorSpace, NoColorSpace, RepeatWrapping, ClampToEdgeWrapping,
+  Texture, TextureLoader, FileLoader, SRGBColorSpace, NoColorSpace, RepeatWrapping, ClampToEdgeWrapping,
   NearestFilter, LinearFilter, LinearMipmapLinearFilter,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -11,8 +11,38 @@ const draco = new DRACOLoader().setDecoderPath('/draco/').setDecoderConfig({ typ
 const gltfLoader = new GLTFLoader().setDRACOLoader(draco)
 const textureLoader = new TextureLoader()
 const fileLoader = new FileLoader().setResponseType('arraybuffer')
+const blobLoader = new FileLoader().setResponseType('blob')
 const geoCache = new Map()
 const texCache = new Map()
+
+// Decode gambar di luar thread utama (2 Des 2026). TextureLoader memberi HTMLImageElement yang baru di-decode
+// sinkron saat upload ke GPU: di muat bertahap itu bikin frame intro beku sampai 1,2 s. createImageBitmap
+// men-decode di thread lain. Aturan browser sama dengan GLTFLoader r165 (Safari dan Firefox < 98 tetap
+// TextureLoader). ImageBitmap mengabaikan flipY WebGL, jadi orientasi dipasang saat decode: default dibalik
+// (sama dengan TextureLoader), mode 'noflip' untuk tekstur yang dipakai UV glTF.
+const UA = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+const FIREFOX = UA.match(/Firefox\/([0-9]+)\./)
+export const DECODE_OFF_THREAD = typeof createImageBitmap !== 'undefined'
+  && !/^((?!chrome|android).)*safari/i.test(UA)
+  && !(FIREFOX && Number(FIREFOX[1]) < 98)
+
+function loadImageTexture(url, flip) {
+  if (!DECODE_OFF_THREAD) {
+    return textureLoader.loadAsync(url).then((tex) => {
+      tex.flipY = flip
+      return tex
+    })
+  }
+  // FileLoader (bukan fetch langsung) supaya tetap tercatat DefaultLoadingManager untuk progress loader.
+  // colorSpaceConversion 'none' = sama dengan upload three r165 (UNPACK_COLORSPACE_CONVERSION NONE untuk sRGB).
+  const opts = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
+  if (flip) opts.imageOrientation = 'flipY'
+  return blobLoader.loadAsync(url).then((blob) => createImageBitmap(blob, opts)).then((bmp) => {
+    const tex = new Texture(bmp)
+    tex.flipY = false // sudah dibalik saat decode kalau perlu
+    return tex
+  })
+}
 
 // Magic glb = "glTF" (0x46546C67 little endian). Vite dev mengembalikan index.html (status 200) untuk file
 // yang tidak ada, jadi tanpa cek ini error-nya cuma "Unexpected token '<'" dari parser tanpa nama file.
@@ -51,12 +81,15 @@ export function loadGeometry(name) {
   return geoCache.get(name)
 }
 
-/** Tekstur /assets/textures/<file>. mode contoh: 'srgb', 'srgb-repeat', 'data-repeat-nearest-nomips'. */
+/**
+ * Tekstur /assets/textures/<file>. mode contoh: 'srgb', 'srgb-repeat', 'data-repeat-nearest-nomips'.
+ * Tambah 'noflip' untuk tekstur yang dipetakan ke UV glTF (dulu flipY dimatikan pemanggil sesudah muat).
+ */
 export function loadTexture(file, mode = 'srgb') {
   const key = `${file}|${mode}`
   if (!texCache.has(key)) {
     const m = new Set(mode.split('-'))
-    texCache.set(key, textureLoader.loadAsync(`/assets/textures/${file}`).then((tex) => {
+    texCache.set(key, loadImageTexture(`/assets/textures/${file}`, !m.has('noflip')).then((tex) => {
       tex.colorSpace = m.has('srgb') ? SRGBColorSpace : NoColorSpace
       tex.wrapS = tex.wrapT = m.has('repeat') ? RepeatWrapping : ClampToEdgeWrapping
       const nearest = m.has('nearest')

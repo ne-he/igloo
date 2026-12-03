@@ -3,7 +3,7 @@ import gsap from 'gsap'
 import { lerpFPS } from '../../engine/math.js'
 import { InkText, SoftPlate } from './uiParts.js'
 
-// Tombol cepat kanan atas (audit 10 Nov 2026): "[ CV ]" dan "[ QUICK VIEW ]". Rekruter yang cuma punya
+// Tombol cepat kanan atas (audit 10 Nov 2026): "[ CV ]" dan "[ QUICK PROFILE ]". Rekruter yang cuma punya
 // setengah menit harus bisa mengambil CV atau membuka profil ringkas tanpa harus menjelajah dunia 3D dulu.
 // Gaya sama dengan indeks section: teks MSDF putih berbayang tinta di atas pelat lembut, redup saat diam,
 // penuh saat hover. Klik ditangani UIScene (window.open / pindah halaman).

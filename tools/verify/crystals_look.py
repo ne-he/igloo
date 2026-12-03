@@ -34,7 +34,7 @@ def main():
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(args.url)
-        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")', timeout=60000)
+        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready', timeout=60000)
         page.evaluate('__igloo.enableScroll(false); __igloo.adaptive(false)')
         page.evaluate(f'__igloo.setScroll({args.n})')
         if args.js:

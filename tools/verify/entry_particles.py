@@ -176,7 +176,7 @@ def main():
         page.on('console', lambda m: (errors if m.type == 'error' else warnings if m.type == 'warning' else []).append(m.text))
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(url)
-        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")',
+        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready',
                                timeout=90000)
         gpu = page.evaluate('''() => { const gl = __igloo.engine.renderer.getContext();
             const ext = gl.getExtension('WEBGL_debug_renderer_info');

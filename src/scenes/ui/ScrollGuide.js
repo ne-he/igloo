@@ -227,7 +227,8 @@ export class ScrollGuide {
 
     // cue
     this.cue.reduced = this.reduced
-    const cueOn = this.gate.update(dt, { dist, inIgloo: inIgloo || this.motionKind === 'peek', moving, detail })
+    // scroll masih terkunci (muat bertahap belum selesai, 2 Des 2026): ajakan scroll ditahan, bukan dibatalkan
+    const cueOn = this.gate.update(dt, { dist, inIgloo: inIgloo || this.motionKind === 'peek', moving, detail: detail || !s.enabled })
     if (cueOn !== this.cueVisible) {
       this.cueVisible = cueOn
       this.cue.setVisible(cueOn)

@@ -60,7 +60,7 @@ def check(name, ok, info=''):
 
 
 def ready(page):
-    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")', timeout=90000)
+    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready', timeout=90000)
 
 
 def state(page):

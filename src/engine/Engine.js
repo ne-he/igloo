@@ -226,15 +226,27 @@ export class Engine {
     this.renderer.dispose()
   }
 
-  async init() {
+  _keyOf(s) {
+    return s === this.ui ? 'ui' : s === this.detail ? 'detail' : s.key
+  }
+
+  /**
+   * defer: scene yang belum perlu tampil saat loader hilang (muat bertahap, 2 Des 2026). Scene itu baru dibangun
+   * dan di-precompile lewat initRest() selama intro igloo, jadi loader cuma menunggu aset scene pertama.
+   * Tanpa defer (deep link, ?nointro) semua scene dimuat di sini seperti sebelumnya.
+   */
+  async init({ defer = [] } = {}) {
     // Bangun semua scene paralel, precompile satu per satu (blueprint 2 nomor 15). Precompile dipipa (13 Nov 2026):
     // scene dengan uploadEarly di-upload begitu build-nya selesai, masih berurutan satu per satu, sementara aset
     // scene lain masih diunduh (di jaringan lambat unduhan yang paling lama, compile dulu menunggu di belakangnya).
     // Scene yang butuh ukuran layar (entry: presim partikel, UI: layout) tetap sesudah semua build + resize().
     // performance.mark per fase (murah, dibaca tools/verify/load_phases.py): build:<key>, upload:<key>, init
     const mark = (name) => performance.mark?.(name)
-    const keyOf = (s) => (s === this.ui ? 'ui' : s === this.detail ? 'detail' : s.key)
-    const all = [...this.scenes, this.detail, this.ui].filter(Boolean)
+    const keyOf = (s) => this._keyOf(s)
+    const every = [...this.scenes, this.detail, this.ui].filter(Boolean)
+    const all = every.filter((s) => !defer.includes(s))
+    this._deferred = every.filter((s) => defer.includes(s))
+    this.ready = false
     const early = (s) => s.uploadEarly === true
     // tahap precompile, dilaporkan ke loader ASCII (LoaderProgress) sebagai pecahan 0..1
     let done = 0
@@ -265,6 +277,38 @@ export class Engine {
     rt.dispose()
     mark('init:end')
     bus.emit('init_progress', 1)
+    if (!this._deferred.length) this.ready = true
+  }
+
+  /**
+   * Tahap kedua muat bertahap: bangun scene yang ditunda init({ defer }) (unduhan langsung jalan), lalu
+   * precompile satu per satu dengan jeda satu frame di antaranya supaya intro yang sedang diputar tidak macet
+   * panjang. beforeUpload (opsional, async) ditunggu sebelum upload pertama: main.js menahannya sampai igloo
+   * selesai dibangun di layar. Selesai = this.ready true (scroll baru dibuka setelah ini).
+   */
+  async initRest({ beforeUpload } = {}) {
+    const rest = this._deferred || []
+    this._deferred = []
+    if (!rest.length) {
+      this.ready = true
+      return
+    }
+    const mark = (name) => performance.mark?.(name)
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()))
+    mark('rest:start')
+    await Promise.all(rest.map((s) => s.build(this).then(() => mark(`build:${this._keyOf(s)}:end`))))
+    mark('rest:built')
+    this.resize()
+    mark('rest:resized')
+    if (beforeUpload) await beforeUpload()
+    for (const s of rest) {
+      await frame()
+      mark(`upload:${this._keyOf(s)}:start`)
+      await s.upload(this.renderer)
+      mark(`upload:${this._keyOf(s)}:end`)
+    }
+    this.ready = true
+    mark('rest:end')
   }
 
   start() {

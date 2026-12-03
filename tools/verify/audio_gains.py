@@ -62,7 +62,7 @@ def main():
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(args.url.rstrip('/') + '/?nointro')
-        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")', timeout=90000)
+        page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready', timeout=90000)
         page.evaluate('__igloo.enableScroll(false); __igloo.adaptive(false); __igloo.setScroll(0.658)')
         t0 = time.time()
 

@@ -39,7 +39,7 @@ NOFLOAT_JS = """
 
 
 def wait_ready(page):
-    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")', timeout=60000)
+    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready', timeout=60000)
 
 
 class Navs:

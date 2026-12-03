@@ -34,7 +34,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'out')
 
-READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden")'
+READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready'
 GUIDE_JS = '__igloo.engine.ui.guide.debugState()'
 EMIT_FACTS_JS = "import('/src/engine/Bus.js').then((m) => { m.bus.emit('igloo_facts_complete'); return true })"
 

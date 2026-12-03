@@ -62,7 +62,7 @@ def no_hmr(page):
 
 
 def ready(page):
-    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden")', timeout=60000)
+    page.wait_for_function('window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready', timeout=60000)
 
 
 def sweep(page, x0, x1, y0, y1, steps, ms):

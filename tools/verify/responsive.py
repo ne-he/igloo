@@ -68,7 +68,7 @@ export function removeStyle() {}
 export class ErrorOverlay extends HTMLElement {}
 '''
 
-READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden")'
+READY_JS = 'window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready'
 
 # Semua kotak yang bisa dibaca dari engine. vis = kotak tampilan, hit = area klik (diukur lewat hit test asli).
 BOXES_JS = r'''

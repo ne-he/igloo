@@ -67,8 +67,8 @@ export class EntryScene extends BaseScene {
 
   async build(engine) {
     const g = engine.globals
-    const srgb = (f) => loadTexture(f, 'srgb').then(flipForGltf)
-    const linear = (f) => loadTexture(f, 'linear').then(flipForGltf)
+    const srgb = (f) => loadTexture(f, 'srgb-noflip').then(flipForGltf)
+    const linear = (f) => loadTexture(f, 'linear-noflip').then(flipForGltf)
     const [ringA, ringB, floorGeo, mapA, mapB, glowA, glowB, floorMap, clouds, triangles, wind, blue, mask, atlas, info] =
       await Promise.all([
         loadGeometry('ring_a'), loadGeometry('ring_b'), loadGeometry('floor'),
@@ -177,6 +177,7 @@ export class EntryScene extends BaseScene {
     renderer.setRenderTarget(prev)
     this.particles.stats.compileAsyncMs = performance.now() - t0
     tri.dispose()
+    performance.mark?.('upload:entry:simcompiled')
     this.particles.presim()
   }
 

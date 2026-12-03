@@ -45,14 +45,6 @@
       #loader-name .lc { position: absolute; left: 0; right: 0; bottom: 0; white-space: pre; font-style: normal; opacity: 0;
         pointer-events: none; -webkit-mask-image: linear-gradient(transparent, #000 85%); mask-image: linear-gradient(transparent, #000 85%); }
       #loader-pct { font-size: 11px; letter-spacing: 0.35em; padding-left: 0.35em; opacity: 0.7; }
-      /* jalan pintas ke profil ringkas tanpa 3D (quick.html): muncul setelah 3 s supaya muatan cepat tidak berkedip */
-      #loader-quick { position: fixed; z-index: 3; left: 0; right: 0; bottom: max(26px, env(safe-area-inset-bottom)); text-align: center; font: 500 12px/1 'IglooPlexMono', 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
-        letter-spacing: 0.08em; color: #fff; text-decoration: none; opacity: 0; animation: loader-quick 0.6s 3s forwards; }
-      /* inline-block 40 px tinggi: target jari, dan tidak pecah baris di layar 360 px */
-      #loader-quick span { display: inline-block; padding: 14px 14px; white-space: nowrap; background: rgba(30, 30, 44, 0.34); border-radius: 3px; }
-      #loader-quick:hover span, #loader-quick:focus-visible span { background: rgba(30, 30, 44, 0.6); }
-      #loader.hidden ~ #loader-quick { visibility: hidden; }
-      @keyframes loader-quick { to { opacity: 0.95; } }
       /* pesan kalau 3D gagal jalan (main.js) */
       #loader-fail { max-width: 30em; padding: 0 22px; text-align: center; line-height: 1.6; font-size: 15px; text-shadow: none; }
       #loader-fail a { display: inline-block; margin-top: 16px; padding: 11px 14px; color: #1e1e2c; background: #fff; text-decoration: none; letter-spacing: 0.06em; font-size: 13px; }
@@ -73,7 +65,6 @@
         <div id="loader-pct">000</div>
       </div>
     </div>
-    <a id="loader-quick" href="/quick.html"><span>IN A HURRY? OPEN THE QUICK PROFILE</span></a>
     <noscript>
       <div style="position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#1e1e2c;color:#fff;font:16px/1.6 ui-monospace,Menlo,Consolas,monospace;text-align:center;padding:24px">
         <div>

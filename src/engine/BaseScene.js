@@ -84,6 +84,7 @@ export class BaseScene extends Scene {
     renderer.setRenderTarget(rt)
     renderer.render(this, this.camera)
     renderer.setRenderTarget(null)
+    performance.mark?.(`upload:${this.key}:rendered`)
     rt.dispose()
     for (const [o, vis, culled] of saved) {
       o.visible = vis

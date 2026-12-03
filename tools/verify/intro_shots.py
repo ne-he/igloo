@@ -21,7 +21,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 OUT = os.path.join(HERE, 'out')
 TIMES = [0.3, 1.0, 1.6, 2.5, 4.0, 6.0]
 
-READY = 'window.__igloo && document.getElementById("loader").classList.contains("hidden")'
+READY = 'window.__igloo && document.getElementById("loader").classList.contains("hidden") && window.__igloo.engine.ready'
 
 # Nilai semua kontrol intro, dibandingkan dengan default (state tanpa intro).
 DUMP_JS = '''(() => { const e = __igloo.engine, c = e.intro.c, v = (u) => [].concat(u).map((o) => +o.value.toFixed(4))

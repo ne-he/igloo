@@ -112,9 +112,9 @@ export class CrystalsScene extends BaseScene {
     this.renderer = engine.renderer
     const g = engine.globals
     const names = Array.from({ length: CRYSTAL_COUNT }, (_, t) => t + 1)
-    const linear = (f) => loadTexture(f, 'linear').then(flipForGltf)
-    const srgb = (f) => loadTexture(f, 'srgb').then(flipForGltf)
-    const [crystalGeos, innerGeos, normals, roughs, innerMaps, blue, perlin, dot, atlas, shapes, wind, env, atlasInfo,
+    const linear = (f) => loadTexture(f, 'linear-noflip').then(flipForGltf)
+    const srgb = (f) => loadTexture(f, 'srgb-noflip').then(flipForGltf)
+    const [crystalGeos, innerGeos, normals, roughs, innerMaps, blue, perlin, dot, atlas, shapes, wind, envSource, atlasInfo,
       font, advect, triangles] =
       await Promise.all([
         Promise.all(names.map((n) => loadGeometry(`crystal${n}`))),
@@ -128,13 +128,16 @@ export class CrystalsScene extends BaseScene {
         loadTexture('blurrytext_atlas.webp', 'mask'),
         loadTexture('shapes_blurred.webp', 'mask'),
         loadTexture('wind_noise.png', 'repeat'),
-        this._loadEnv(engine.renderer),
+        this._loadEnvSource(),
         fetch('/assets/textures/blurrytext_atlas.json').then((r) => r.json()),
         MsdfFont.load(FONT_URL),
         loadTexture('crystals_advect.webp', 'data-repeat'),
         loadTexture('triangles_tiling.png', 'repeat'),
       ])
 
+    // env map (PMREM) baru dibuat di upload(): material dibuat tanpa env dulu, dipasang sebelum compile pertama
+    this._envSource = envSource
+    const env = null
     this.flat = makeFlatTexture(this.look.flatA)
     this.ice = makeIceUniforms({ flat: this.flat, blueNoise: blue, triangles, resolution: g.uResolution })
     this.ice.uBlueOffset = this.shared.uBlueOffset
@@ -251,15 +254,30 @@ export class CrystalsScene extends BaseScene {
     }
   }
 
-  async _loadEnv(renderer) {
-    // HDR equirect sendiri (tools/textures/gen_crystal_textures.py) -> PMREM
+  /** HDR equirect sendiri (tools/textures/gen_crystal_textures.py), baru diunduh. PMREM menyusul di _bakeEnv. */
+  async _loadEnvSource() {
     const tex = await new RGBELoader().loadAsync('/assets/textures/crystals_env.hdr')
     tex.mapping = EquirectangularReflectionMapping
+    return tex
+  }
+
+  /**
+   * HDR -> PMREM, lalu dipasang ke material kristal. Sengaja di upload(), bukan build(): PMREM meng-compile shader
+   * blur dan menjalankan puluhan render pass (GPU sibuk sekitar 1 s). Di muat bertahap (2 Des 2026) build jalan
+   * saat igloo sedang terbangun di intro, upload baru di detik 3, jadi beban GPU ini tidak jatuh di momen itu.
+   */
+  _bakeEnv(renderer) {
+    const src = this._envSource
+    if (!src) return
+    this._envSource = null
     const pmrem = new PMREMGenerator(renderer)
-    const env = pmrem.fromEquirectangular(tex).texture
-    tex.dispose()
+    const env = pmrem.fromEquirectangular(src).texture
+    src.dispose()
     pmrem.dispose()
-    return env
+    for (const c of this.crystals) {
+      c.material.envMap = env
+      c.material.needsUpdate = true
+    }
   }
 
   /** Pass A ke _transmissionRT lalu siapkan state pass B. */
@@ -304,8 +322,11 @@ export class CrystalsScene extends BaseScene {
 
   /** Precompile dua varian sisi material es supaya pass A tidak compile di frame pertama. */
   async upload(renderer) {
+    this._bakeEnv(renderer)
+    performance.mark?.(`upload:${this.key}:env`)
     await super.upload(renderer)
     if (REFRACTION !== 'custom') return
+    performance.mark?.('upload:crystals:passA')
     this._setPass('A')
     // pass A dirender ke _transmissionRT: compile varian RT (lihat BaseScene.upload)
     await compileToTarget(renderer, this, this.camera, this._transmissionRT)

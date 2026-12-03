@@ -24,6 +24,8 @@ export class IntroTimeline {
     this.c = scene.introControls()
     this.running = false // true dari play() sampai selesai, UI menunda auto-start selama ini
     this.manageScroll = true // false kalau handle debug mengambil alih kunci scroll
+    // Promise opsional dari main.js (muat bertahap): scroll baru dibuka setelah scene lain siap, walau detik 5 lewat
+    this.gate = null
     this._prepared = false
     this.timeline = this._build()
   }
@@ -147,7 +149,18 @@ export class IntroTimeline {
   }
 
   _unlock() {
-    if (this.manageScroll) this.engine.scroll.enabled = true
+    if (!this.manageScroll) return
+    if (!this.gate) {
+      this.engine.scroll.enabled = true
+      return
+    }
+    // gagal muat ditangani boot().catch di main.js (pesan + pindah ke quick profile), scroll tetap terkunci
+    this.gate.then(
+      () => {
+        if (this.manageScroll) this.engine.scroll.enabled = true
+      },
+      () => {},
+    )
   }
 
   /**
