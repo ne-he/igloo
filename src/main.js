@@ -14,8 +14,11 @@ import { LoaderProgress } from './engine/LoaderProgress.js'
 import { AudioManager } from './audio/Audio.js'
 import content from './content/content.js'
 import { installAssetVersion } from './engine/assetVersion.js'
+import { MsdfFont } from './text/MsdfFont.js'
 
 const IGLOO_REST_N = 0.658 // progress igloo 0.495
+// Font judul + label panel detail (Michroma, 3 Des 2026). Cuma dipakai panel, jadi diunduh di tahap kedua.
+const DISPLAY_FONT_URL = '/assets/fonts/michroma-msdf'
 // Muat bertahap: precompile scene yang ditunda baru mulai saat intro sampai detik ini (igloo sudah selesai
 // terbangun di layar, sisa intro tinggal kamera turun pelan, jadi jeda compile tidak merusak momen utama)
 const REST_UPLOAD_AT = 3
@@ -54,11 +57,17 @@ async function boot() {
   await engine.init({ defer: eager ? [] : [crystals, entry, detail] })
   performance.mark?.('boot:init')
 
-  // Panel teks proyek hidup di scene UI (tidak kena transisi), memakai font UI dan sim mouse detail.
+  // Panel teks proyek hidup di scene UI (tidak kena transisi), memakai font UI (badan), Michroma (judul + label)
+  // dan sim mouse detail.
   // Router mikro (blueprint 6.6): '/' dan '/portfolio/:slug'. Deep link membuka detail langsung (intro sudah
   // dilewati shouldSkipIntro). Butuh scene detail dan kristal, jadi dipasang setelah keduanya siap.
+  let displayFont = null
+  const loadDisplayFont = () => (displayFont ??= MsdfFont.load(DISPLAY_FONT_URL))
   const setupDetail = async () => {
-    const panel = new DetailPanel(ui.font, detail.sim.uniform, engine.globals, engine)
+    const display = await loadDisplayFont()
+    // atlas diunggah sekarang, bukan saat detail pertama dibuka
+    engine.renderer.initTexture(display.texture)
+    const panel = new DetailPanel(ui.font, detail.sim.uniform, engine.globals, engine, display)
     ui.add(panel)
     panel.resize(engine.container.clientWidth, engine.container.clientHeight)
     await panel.compile(engine.renderer, ui.camera, ui)
@@ -103,6 +112,8 @@ async function boot() {
   // Loader menahan nama utuh sebentar sebelum pudar: intro baru diputar saat pudar dimulai (detik 0 tidak
   // habis di balik loader). Kalau intro sudah diselesaikan duluan (handle debug), jangan diputar ulang.
   const fading = loader.finish(loaderEl)
+  // diunduh sejajar dengan scene tahap kedua, gagalnya dilempar lagi saat setupDetail menunggu
+  loadDisplayFont().catch(() => {})
   setTimeout(() => audio.prefetch(), 1500)
   fading.then(() => intro.running && intro.play())
   const introAt = (t) =>

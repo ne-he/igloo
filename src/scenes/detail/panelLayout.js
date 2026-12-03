@@ -54,6 +54,18 @@ export const PANEL = {
   // jalur baca: pelat gelap lembut diam di belakang kolom (tidak ikut scroll) supaya teks tetap terbaca saat
   // lewat di atas kilau caustics objek. Warna = gelap latar detail, objek tetap terlihat redup di baliknya.
   lane: { pad: 36, soft: 72, alpha: 0.5, color: '#09121f' },
+  // Font judul (3 Des 2026): Michroma untuk judul dan label blok, badan tetap Plex Mono. Michroma jauh lebih
+  // lebar (PROJECTS 8.2 em kapital vs Plex 5.2 em), jadi ukurannya sendiri dan judul kapital semua. Di ponsel
+  // judul tetap dikecilkan lagi kalau kata terpanjangnya melebihi kolom (lihat fitHeading).
+  display: {
+    sizes: {
+      phone: { heading: 36, label: 11.5 },
+      small: { heading: 54, label: 12 },
+      wide: { heading: 62, label: 12.5 },
+    },
+    headingSpacing: 0.06,
+    labelSpacing: 0.12,
+  },
   // reveal blok per blok: uShow1 0.4 s + uShow2 0.75 s per mesh (gaya igloo), jeda antar blok pendek
   revealHeading: 0,
   revealLead: 0.12,
@@ -74,15 +86,28 @@ export function panelSizeKey(width) {
   return 'wide'
 }
 
-/** Ukuran teks panel (px CSS) untuk layar ini. */
-export function panelSizes(width, height) {
-  const s = { ...PANEL.sizes[panelSizeKey(width)] }
+/** Ukuran teks panel (px CSS) untuk layar ini. display = judul dan label memakai font judul (Michroma). */
+export function panelSizes(width, height, display = false) {
+  const key = panelSizeKey(width)
+  const s = { ...PANEL.sizes[key], ...(display ? PANEL.display.sizes[key] : {}) }
   if (height < PANEL.shortH) s.heading = Math.round(s.heading * Math.max(0.7, height / PANEL.shortH))
   return s
 }
 
 /** Teks label chip link. */
 export const chipText = (link) => `[${link.label}]`
+
+/** Teks judul panel. Font judul ditulis kapital semua (gaya Michroma), font biasa apa adanya. */
+export const headingText = (project, display = false) => {
+  const t = project.heading || project.title || ''
+  return display ? t.toUpperCase() : t
+}
+
+/** Ukuran judul yang muat di kolom: kata terpanjang tidak boleh melebihi lebar kolom (judul pecah per kata). */
+function fitHeading(font, text, size, letterSpacing, colW) {
+  const widest = Math.max(0, ...text.split(/\s+/).map((w) => layoutText(font, w, { size: 1, letterSpacing }).width))
+  return widest * size > colW ? Math.floor((colW / widest) * 10) / 10 : size
+}
 
 /**
  * Satu baris chip (pindah baris kalau kolom penuh), mulai di baseline y. Mengembalikan chip + baseline terakhir.
@@ -118,29 +143,35 @@ function chipRow(links, y, colW, C, capH, measure, group) {
  *   links?:{label:string, url:string}[]}} project
  * @param {number} width lebar layar (px CSS)
  * @param {number} height tinggi layar (px CSS)
+ * @param {{display?: import('../../text/MsdfFont.js').MsdfFont}} [o] display = font judul dan label blok
  * @returns posisi semua elemen panel (y ke bawah dari tepi atas layar, sebelum scroll), lebar kolom, scrollMax
  */
-export function layoutPanel(font, project, width, height) {
+export function layoutPanel(font, project, width, height, { display = null } = {}) {
   const P = PANEL
-  const sz = panelSizes(width, height)
+  const sz = panelSizes(width, height, !!display)
   const capH = font.capHeight
+  const hf = display || font // font judul + label
+  const hCap = hf.capHeight
   const colW = Math.max(120, Math.min(width - 2 * P.gutter, P.maxWidth))
   const colX = Math.round((width - colW) / 2)
   const margin = panelMargin(height)
   const top = 2 * margin
   const measure = (text, o) => layoutText(font, text, o)
+  const measureH = (text, o) => layoutText(hf, text, o)
 
-  // judul halaman: kata besar (dipecah per kata kalau kolom terlalu sempit)
-  const headingText = project.heading || project.title || ''
-  const hOpts = { size: sz.heading, letterSpacing: P.headingSpacing, maxWidth: colW, lineHeight: 1.1 }
-  const hLay = measure(headingText, hOpts)
-  let y = top + capH * sz.heading
-  const heading = { text: headingText, x: 0, y, ...hOpts, lines: hLay.lineCount }
-  y += (hLay.lineCount - 1) * 1.1 * sz.heading
+  // judul halaman: kata besar (dipecah per kata kalau kolom terlalu sempit, dikecilkan kalau satu kata pun tidak muat)
+  const hText = headingText(project, !!display)
+  const hSpacing = display ? P.display.headingSpacing : P.headingSpacing
+  const hSize = fitHeading(hf, hText, sz.heading, hSpacing, colW)
+  const hOpts = { size: hSize, letterSpacing: hSpacing, maxWidth: colW, lineHeight: 1.1 }
+  const hLay = measureH(hText, hOpts)
+  let y = top + hCap * hSize
+  const heading = { text: hText, x: 0, y, ...hOpts, lines: hLay.lineCount }
+  y += (hLay.lineCount - 1) * 1.1 * hSize
 
   // kalimat pembuka
   const lOpts = { size: sz.lead, lineHeight: P.leadLineHeight, maxWidth: colW }
-  y += P.leadBelowHeading * sz.heading + sz.lead
+  y += P.leadBelowHeading * hSize + sz.lead
   const leadText = project.summary || ''
   const lLay = measure(leadText, lOpts)
   const lead = { text: leadText, x: 0, y, ...lOpts, lines: lLay.lineCount }
@@ -149,15 +180,15 @@ export function layoutPanel(font, project, width, height) {
   const B = sz.body
   const indent = P.indent * B
   const iOpts = { size: B, lineHeight: P.bodyLineHeight, maxWidth: colW - indent }
-  const labelOpts = { size: sz.label, letterSpacing: P.labelSpacing, maxWidth: colW, lineHeight: P.labelLineHeight }
+  const labelOpts = { size: sz.label, letterSpacing: display ? P.display.labelSpacing : P.labelSpacing, maxWidth: colW, lineHeight: P.labelLineHeight }
   const m = P.marker * B
   let ruleY = y + P.ruleBelowLead * B
   const blocks = []
   const allChips = [] // urutan global (blok demi blok, lalu blok LINKS): indeks = indeks klik di DetailPanel
   const C = sz.chip
   for (const b of project.blocks || []) {
-    const labelY = ruleY + P.labelBelowRule * sz.label + capH * sz.label
-    const labelLines = measure(b.label || '', labelOpts).lineCount
+    const labelY = ruleY + P.labelBelowRule * sz.label + hCap * sz.label
+    const labelLines = measureH(b.label || '', labelOpts).lineCount
     let iy = labelY + (labelLines - 1) * P.labelLineHeight * sz.label + P.itemsBelowLabel * B
     const items = []
     for (const line of b.lines || []) {
@@ -185,7 +216,7 @@ export function layoutPanel(font, project, width, height) {
   let bottom = ruleY - P.ruleBelowItems * B + B * 0.5
   let linkBlock = null
   if (links.length) {
-    const labelY = ruleY + P.labelBelowRule * sz.label + capH * sz.label
+    const labelY = ruleY + P.labelBelowRule * sz.label + hCap * sz.label
     const row = chipRow(links, labelY + P.chipsBelowLabel * C, colW, C, capH, measure, -1)
     const chips = row.chips
     const cy = row.y

@@ -4,7 +4,7 @@ import { bus } from '../../engine/Bus.js'
 import { clamp, lerpFPS } from '../../engine/math.js'
 import { MsdfText } from '../../text/MsdfText.js'
 import { createTextMaterial } from '../../text/textMaterial.js'
-import { PANEL, layoutPanel, chipText, panelMargin } from './panelLayout.js'
+import { PANEL, layoutPanel, chipText, headingText, panelMargin } from './panelLayout.js'
 import { LabelPlate } from '../crystals/LabelParts.js'
 import { audio, SOUNDS } from './audio.js'
 import content from '../../content/content.js'
@@ -35,22 +35,44 @@ const RULE_ALPHA = 0.24
 const MARKER_ALPHA = 0.95
 const HEADING_BOLD = 0.06
 const LABEL_BOLD = 0.05
+// Judul es (3 Des 2026, keluhan Nehemiah: teks di dalam es terasa datar). Kaki huruf biru es ke putih di atas,
+// pinggiran tipis menyala, kilau miring lewat sekali tiap ICE.period detik. Nilai > 1 sengaja: kena bloom.
+const ICE = {
+  low: '#8DB4DC',
+  high: '#F4F9FF',
+  rimPx: 1.5, // lebar pinggiran menyala, piksel layar
+  rim: 0.55,
+  period: 6, // detik antar kilau
+  speed: 600, // px per detik
+  width: 46, // px, lebar pita kilau
+  sweep: 0.9,
+}
 const SHOW1 = { duration: 0.4, ease: 'none' }
 const SHOW2 = { duration: 0.75, ease: 'sine.out' }
 
 /**
  * Material teks MSDF bawaan + tambahan panel: sampling tSim di pusat glyph (layar), jejak memicu scramble
  * ulang dan menggeser warna ke abu terang, fade di tepi atas/bawah area scroll (uClip, pecahan buffer).
+ * ice = warna es judul (uIce), lewat uniform supaya semua teks panel tetap satu program shader.
  */
-function createPanelTextMaterial(font, color, shared, bold = 0) {
+function createPanelTextMaterial(font, color, shared, bold = 0, ice = false) {
   const m = createTextMaterial(font, { color, bold })
-  Object.assign(m.uniforms, shared)
+  Object.assign(m.uniforms, shared, {
+    uIce: { value: ice ? 1 : 0 },
+    uIceLow: { value: new Color(ICE.low) },
+    uIceHigh: { value: new Color(ICE.high) },
+    uIceCap: { value: font.capHeight },
+  })
   m.vertexShader = m.vertexShader
     .replace('varying float vShow;', `varying float vShow;
 uniform sampler2D tSim;
 uniform float uTime;
 varying float vTrail;
+varying vec2 vIce;
 float panelHash(float n) { return fract(sin(n) * 43758.5453); }`)
+    // vIce.x = x miring (px mesh, pita kilau condong), vIce.y = tinggi di atas baseline dalam em
+    .replace('vUv = uvGlyph;', `vUv = uvGlyph;
+  vIce = vec2(pos.x + (pos.y - aPen.y) * 0.6, (pos.y - aPen.y) / max(aPen.w, 1e-4));`)
     .replace('float k = floor((1.0 - settle) * 5.753) * uScramble;', `float k = floor((1.0 - settle) * 5.753) * uScramble;
   // jejak mouse di pusat glyph: scramble ulang lokal, glyph berganti acak sekitar 14 kali per detik
   vec4 gclip = projectionMatrix * modelViewMatrix * vec4(aPen.xy + vec2(0.3, 0.35) * aPen.w, 0.0, 1.0);
@@ -64,13 +86,28 @@ float panelHash(float n) { return fract(sin(n) * 43758.5453); }`)
     .replace('varying float vShow;', `varying float vShow;
 uniform vec2 uResolution;
 uniform vec4 uClip; // (bawah0, bawah1, atas1, atas0) pecahan tinggi buffer dari bawah
-varying float vTrail;`)
+uniform float uTime;
+uniform float uIce;
+uniform vec3 uIceLow;
+uniform vec3 uIceHigh;
+uniform float uIceCap;
+varying float vTrail;
+varying vec2 vIce;`)
     .replace(`if (alpha < 0.002) discard;
   gl_FragColor = vec4(uColor, alpha);`, `float fy = gl_FragCoord.y / uResolution.y;
   alpha *= smoothstep(uClip.x, uClip.y, fy) * (1.0 - smoothstep(uClip.z, uClip.w, fy));
   if (alpha < 0.002) discard;
-  gl_FragColor = vec4(mix(uColor, vec3(0.8), clamp(vTrail, 0.0, 1.0) * 0.6), alpha);`)
-  if (!m.vertexShader.includes('vTrail = sim.r') || !m.fragmentShader.includes('uClip.x')) {
+  vec3 col = uColor;
+  if (uIce > 0.5) {
+    col = mix(uIceLow, uIceHigh, smoothstep(0.0, 1.0, clamp(vIce.y / uIceCap, 0.0, 1.0)));
+    float rim = 1.0 - clamp(sd * screenPxRange / ${ICE.rimPx.toFixed(2)}, 0.0, 1.0);
+    col = mix(col, vec3(1.0), rim * ${ICE.rim.toFixed(2)});
+    float c = fract(uTime / ${ICE.period.toFixed(1)}) * ${(ICE.period * ICE.speed).toFixed(1)} - 400.0;
+    float d = (vIce.x - c) / ${ICE.width.toFixed(1)};
+    col += vec3(0.75, 0.88, 1.0) * exp(-d * d) * ${ICE.sweep.toFixed(2)};
+  }
+  gl_FragColor = vec4(mix(col, vec3(0.8), clamp(vTrail, 0.0, 1.0) * 0.6), alpha);`)
+  if (!m.vertexShader.includes('vTrail = sim.r') || !m.vertexShader.includes('vIce = vec2') || !m.fragmentShader.includes('uClip.x')) {
     throw new Error('DetailPanel: patch shader teks gagal, cek src/text/textMaterial.js')
   }
   return m
@@ -152,11 +189,15 @@ export class DetailPanel extends Group {
    * @param {import('../../text/MsdfFont.js').MsdfFont} font
    * @param {{value: import('three').Texture}} simUniform tekstur sim mouse detail (MouseSim.uniform)
    * @param {object} globals uniform global engine (uTime, uResolution)
+   * @param {object} engine
+   * @param {import('../../text/MsdfFont.js').MsdfFont} [display] font judul + label blok (Michroma), null = font
    */
-  constructor(font, simUniform, globals, engine) {
+  constructor(font, simUniform, globals, engine, display = null) {
     super()
     this.name = 'detail_panel'
     this.font = font
+    this.display = display
+    this.headFont = display || font
     this.engine = engine
     this.shared = { tSim: simUniform, uTime: globals.uTime, uResolution: globals.uResolution, uClip: { value: new Vector4(0, 0.1, 0.9, 1) } }
     // jalur baca gelap di belakang kolom, diam di layar (bukan anak content, jadi tidak ikut scroll)
@@ -166,12 +207,12 @@ export class DetailPanel extends Group {
     this.add(this.lane)
     this.content = new Group()
     this.add(this.content)
-    this.heading = this._text(COLORS.heading, 31, HEADING_BOLD)
+    this.heading = this._text(COLORS.heading, 31, HEADING_BOLD, { font: this.headFont, ice: !!display })
     this.lead = this._text(COLORS.lead, 32)
     // blok isi (dibuat sesuai kebutuhan, dipakai ulang antar proyek): { label, items[], shapes }
     this.blocks = []
     // blok link di akhir: label LINKS + garis, chip, panah
-    this.linkBlock = { label: this._text(COLORS.label, 33, LABEL_BOLD), items: [], shapes: this._shapes() }
+    this.linkBlock = { label: this._text(COLORS.label, 33, LABEL_BOLD, { font: this.headFont }), items: [], shapes: this._shapes() }
     this.chips = []
     this.arrows = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: new Color(COLORS.chip), transparent: true, depthTest: false, depthWrite: false }))
     this.arrows.frustumCulled = false
@@ -193,8 +234,8 @@ export class DetailPanel extends Group {
     this._bind()
   }
 
-  _text(color, seed, bold = 0) {
-    const t = new MsdfText(this.font, { material: createPanelTextMaterial(this.font, color, this.shared, bold), seed })
+  _text(color, seed, bold = 0, { font = this.font, ice = false } = {}) {
+    const t = new MsdfText(font, { material: createPanelTextMaterial(font, color, this.shared, bold, ice), seed })
     t.uniforms.uShow1.value = 0
     t.frustumCulled = false
     this.content.add(t)
@@ -271,12 +312,12 @@ export class DetailPanel extends Group {
   /** Isi panel dari objek proyek content.js (heading, summary, blocks, links). a11y false = tanpa cermin DOM. */
   setProject(project, { a11y = true } = {}) {
     this.project = project
-    this.heading.setText(project.heading || project.title || '')
+    this.heading.setText(headingText(project, !!this.display))
     this.lead.setText(project.summary || '')
     const blocks = project.blocks || []
     while (this.blocks.length < blocks.length) {
       const i = this.blocks.length
-      this.blocks.push({ label: this._text(COLORS.label, 40 + i, LABEL_BOLD), items: [], shapes: this._shapes() })
+      this.blocks.push({ label: this._text(COLORS.label, 40 + i, LABEL_BOLD, { font: this.headFont }), items: [], shapes: this._shapes() })
     }
     this.blocks.forEach((g, i) => {
       const b = blocks[i]
@@ -331,7 +372,7 @@ export class DetailPanel extends Group {
 
   layout() {
     if (!this.project) return
-    const L = (this.L = layoutPanel(this.font, this.project, this.width, this.height))
+    const L = (this.L = layoutPanel(this.font, this.project, this.width, this.height, { display: this.display }))
     this.colW = L.colW
     this.colX = L.colX
     this._place(this.heading, L.heading)

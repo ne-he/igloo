@@ -147,6 +147,44 @@ describe('tata letak panel detail', () => {
   })
 })
 
+describe('font judul Michroma (3 Des 2026)', () => {
+  const display = new MsdfFont(JSON.parse(fs.readFileSync(new URL('../public/assets/fonts/michroma-msdf.json', import.meta.url), 'utf8')))
+  const ALL = [...SCREENS, [320, 568], [390, 844], [1920, 1080]]
+
+  it('atlas Michroma berisi semua ASCII cetak', () => {
+    for (let c = 33; c <= 126; c++) expect(display.has(c), String.fromCharCode(c)).toBe(true)
+  })
+
+  it('judul kapital, tiap kata muat di kolom (dikecilkan di ponsel sempit), label tidak melebihi kolom', () => {
+    for (const p of content.projects) {
+      for (const [w, h] of ALL) {
+        const L = layoutPanel(font, p, w, h, { display })
+        expect(L.heading.text).toBe(p.heading.toUpperCase())
+        const lay = layoutText(display, L.heading.text, L.heading)
+        for (const line of lay.lines) expect(line.width, `${p.slug} ${w}`).toBeLessThanOrEqual(L.colW + 1e-6)
+        expect(L.heading.size).toBeGreaterThanOrEqual(30)
+        for (const b of L.blocks) {
+          for (const line of layoutText(display, b.label.text, b.label).lines) expect(line.width).toBeLessThanOrEqual(L.colW + 1e-6)
+        }
+      }
+    }
+  })
+
+  it('urutan vertikal tetap: judul, pembuka, garis, label, butir', () => {
+    for (const p of content.projects) {
+      for (const [w, h] of ALL) {
+        const L = layoutPanel(font, p, w, h, { display })
+        expect(L.lead.y - L.lead.size).toBeGreaterThan(L.heading.y + (L.heading.lines - 1) * 1.1 * L.heading.size)
+        for (const b of L.blocks) {
+          expect(b.label.y - display.capHeight * b.label.size).toBeGreaterThan(b.ruleY)
+          const labelBottom = b.label.y + (b.label.lines - 1) * b.label.lineHeight * b.label.size
+          expect(b.items[0].y - font.capHeight * b.items[0].size).toBeGreaterThan(labelBottom)
+        }
+      }
+    }
+  })
+})
+
 describe('link per projek (Des 2026)', () => {
   it('tiap projek punya LIVE + GITHUB, chip-nya di bawah butir bloknya dan di atas garis blok berikutnya', () => {
     const p = content.projects.find((x) => x.slug === 'projects')
