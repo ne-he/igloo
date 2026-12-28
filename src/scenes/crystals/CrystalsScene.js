@@ -284,8 +284,10 @@ export class CrystalsScene extends BaseScene {
   renderTransmission(camera) {
     const r = this.renderer
     const rt = this._transmissionRT
-    const res = this.engine.globals.uResolution.value
-    if (rt.width !== res.x || rt.height !== res.y) rt.setSize(res.x, res.y)
+    // RT ikut ukuran penuh composer, isinya seluas region (skala render transisi, lihat SceneComposer.setRegion)
+    const full = this.composer.rtScene
+    if (rt.width !== full.width || rt.height !== full.height) rt.setSize(full.width, full.height)
+    rt.viewport.copy(full.viewport)
 
     this._setPass('A')
     const prev = r.getRenderTarget()
@@ -300,6 +302,8 @@ export class CrystalsScene extends BaseScene {
     const rt = this._transmissionRT
     this.ice.tTransmission.value = a ? this.flat : rt.texture
     this.ice.uTransmissionSize.value.set(a ? 4 : rt.width, a ? 4 : rt.height)
+    if (a) this.ice.uTransmissionUv.value.set(1, 1)
+    else this.ice.uTransmissionUv.value.copy(this.composer.uvScale)
     this.blurryText.visible = !a
     this.shapes.visible = !a
     const tint = a ? this.look.tintA : this.look.tintB

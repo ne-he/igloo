@@ -57,6 +57,7 @@ export function makeIceUniforms({ flat, blueNoise, triangles, resolution }) {
   return {
     tTransmission: { value: flat },
     uTransmissionSize: { value: new Vector2(4, 4) },
+    uTransmissionUv: { value: new Vector2(1, 1) }, // porsi RT pass A yang terisi (skala render saat transisi)
     uThickness: { value: 2 },
     uChromaticAberration: { value: 0.1 },
     tBlue: { value: blueNoise },
@@ -94,6 +95,7 @@ const ICE_PARS = /* glsl */ `
 #define ICE_DEPTH_SCALE ${ICE_DEPTH_SCALE.toFixed(4)}
 uniform sampler2D tTransmission;
 uniform vec2 uTransmissionSize;
+uniform vec2 uTransmissionUv;
 uniform float uThickness;
 uniform float uChromaticAberration;
 uniform sampler2D tBlue;
@@ -132,7 +134,7 @@ vec2 iceProject(vec3 n, vec3 v, float thickness, float ior) {
   vec3 modelScale = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));
   vec3 exitPos = vIceWorld + ray * thickness * modelScale;
   vec4 ndc = projectionMatrix * viewMatrix * vec4(exitPos, 1.0);
-  return ndc.xy / ndc.w * 0.5 + 0.5;
+  return clamp(ndc.xy / ndc.w * 0.5 + 0.5, 0.0, 1.0) * uTransmissionUv;
 }
 `
 

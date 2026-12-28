@@ -250,15 +250,15 @@ def main():
 
         # ---- link pertama berputar masuk (26 Okt 2026, monogram NWJ) ----
         # link 0 di atas cuma difoto diam (sudah tampil sejak ruang dimuat). Panah kanan dari link terakhir kembali
-        # ke link 0: bentuk mulai menyamping ke kanan dan menghadap depan sesudah PARTICLES.frontDelay (1.4 s).
-        # Screenshot makan ratusan ms, jadi frame dipilih lewat waktu ENGINE: uRotation turun rotationSpeed per detik
+        # ke link 0: bentuk mulai menyamping ke kanan dan menghadap depan sesudah SPIN.frontDelay (1.4 s, spin.js).
+        # Screenshot makan ratusan ms, jadi frame dipilih lewat waktu ENGINE: uRotation turun menurut spin.js
         # dari nilai reset, begitu melewati titik waktu t ticker engine dihentikan di frame itu, difoto, lalu jalan lagi
         # (ticker yang berhenti tidak memajukan sim, jadi waktu engine sesudahnya tetap urut).
         page.keyboard.press('ArrowRight')
         name0 = slug(links[0]['title'])
-        rot_at = f'''(t) => import('/src/scenes/entry/Particles.js').then(({{ PARTICLES: P }}) => new Promise((res) => {{
+        rot_at = f'''(t) => import('/src/scenes/entry/spin.js').then(({{ SPIN, startAngle, angleAfter }}) => new Promise((res) => {{
           const u = {ENTRY}.particles.uniforms.uRotation
-          const target = 1.5 * Math.PI + P.rotationSpeed * P.frontDelay - P.rotationSpeed * t
+          const target = angleAfter(startAngle(SPIN.frontDelay), t)
           const tick = () => {{ if (u.value <= target) {{ __igloo.engine.ticker.stop(); res(u.value - 1.5 * Math.PI) }}
             else requestAnimationFrame(tick) }}
           requestAnimationFrame(tick) }}))'''

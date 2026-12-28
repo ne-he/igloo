@@ -29,7 +29,10 @@ Kenapa semua bentuk sekarang berupa lempeng/benda tebal (catatan fix 19 Okt 2026
 
 Encoding (sama dengan pembacaan shader sim):
   RGB = gradient ternormalisasi * 0.5 + 0.5      -> shader: normalize(rgb * 2 - 1)
-  A   = jarak / 4 + 0.5                          -> shader: (a * 2 - 1) * 2
+  A   = jarak / (2 * RANGE) + 0.5, dijepit       -> shader: (a * 2 - 1) * VOLUME_RANGE
+        Sampai 28 Des 2026 RANGE = 2 (sama dengan igloo): satu langkah 8 bit = 0.0157 = satu voxel penuh, jadi
+        permukaan miring dibaca bertangga (sisi miring logo NW). RANGE 0.5 = seperempat voxel, permukaan halus.
+        Jarak di atas 0.5 (pojok kubus) dijepit, partikel di sana cuma butuh arah, bukan jarak tepat.
 Format file .vol (dibaca src/scenes/entry/volumes.js):
   header 16 byte: 'SDF1', uint32 res, uint32 jumlah byte terkompres, uint32 cadangan (0)
   isi = gzip( 4 bidang planar R,G,B,A, tiap bidang di-delta per baris x (byte - byte sebelumnya, mod 256) )
@@ -368,9 +371,12 @@ def build(fn, res):
     return d, g
 
 
+RANGE = 0.5  # sama dengan VOLUME_RANGE di src/scenes/entry/Particles.js
+
+
 def encode(d, g):
     rgb = np.clip(np.round((g * 0.5 + 0.5) * 255), 0, 255).astype(np.uint8)
-    a = np.clip(np.round((d / 4 + 0.5) * 255), 0, 255).astype(np.uint8)
+    a = np.clip(np.round((d / (2 * RANGE) + 0.5) * 255), 0, 255).astype(np.uint8)
     return np.concatenate([rgb, a[..., None]], axis=-1)  # [z][y][x][4]
 
 

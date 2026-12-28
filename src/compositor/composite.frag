@@ -7,6 +7,7 @@
 // (mask G, 0.005) + CA modulator 8. Pengganti frost-datatexture igloo = kanal R mask transisi kita sendiri.
 #include <igloo_common>
 #include <igloo_globals>
+#include <igloo_sceneuv>
 
 uniform sampler2D tScene1;
 uniform sampler2D tScene2;
@@ -14,6 +15,8 @@ uniform sampler2D tMask; // R ice, G blok, B halus (repeat, linear, tanpa mip, d
 uniform sampler2D tBlue; // blue noise 128, repeat, nearest
 uniform vec2 uBlueOffset; // acak tiap frame (dither temporal)
 uniform float uProgress;
+uniform vec2 uSceneUv1; // porsi RT yang terisi (skala render selama transisi)
+uniform vec2 uSceneUv2;
 uniform sampler2D tDetail;
 uniform float uDetailProgress; // 0..1, 1.25 s power3.in saat buka, power2.out saat tutup
 uniform float uDetailProgress2; // 0..1, 1.25 s sine.out mulai 0.75 s sesudahnya, mengendalikan CA sisi detail
@@ -31,7 +34,7 @@ vec3 spectral(float t) {
 }
 
 // CA radial: tiap sampel memakai uv yang didistorsi barrel makin besar.
-vec3 chromaticAberration(sampler2D tex, vec2 uv, float amount) {
+vec3 chromaticAberration(sampler2D tex, vec2 region, vec2 uv, float amount) {
   vec2 cc = uv - 0.5;
   float d2 = dot(cc, cc);
   vec3 sum = vec3(0.0);
@@ -40,7 +43,7 @@ vec3 chromaticAberration(sampler2D tex, vec2 uv, float amount) {
     float t = float(i) / float(CA_SAMPLES - 1);
     vec3 w = pow(spectral(t) + 0.0001, vec3(1.0 / 2.2));
     vec2 suv = uv + cc * d2 * amount * (float(i) / float(CA_SAMPLES));
-    sum += texture2D(tex, suv).rgb * w;
+    sum += texture2D(tex, sceneUv(tex, suv, region)).rgb * w;
     wsum += w;
   }
   return sum / wsum;
@@ -69,12 +72,12 @@ vec3 detailComposite() {
     float ip = 1.0 - (1.0 - p) * (1.0 - p); // power2.out(p)
     vec2 uv = vUv + disp * p;
     float amount = modulator * ip * bn.r;
-    a = uProgress < 0.5 ? chromaticAberration(tScene1, uv, amount) : chromaticAberration(tScene2, uv, amount);
+    a = uProgress < 0.5 ? chromaticAberration(tScene1, uSceneUv1, uv, amount) : chromaticAberration(tScene2, uSceneUv2, uv, amount);
   }
   if (transition > 0.0) {
     float q = 1.0 - p2;
     float iq = 1.0 - (1.0 - q) * (1.0 - q); // power2.out(1 - p2)
-    d = chromaticAberration(tDetail, vUv + disp * q, modulator * iq * bn.g);
+    d = chromaticAberration(tDetail, vec2(1.0), vUv + disp * q, modulator * iq * bn.g);
   }
   return clamp(mix(a, d, transition), 0.0, 1.0);
 }
@@ -85,11 +88,11 @@ void main() {
     return;
   }
   if (uProgress <= 0.0) {
-    gl_FragColor = texture2D(tScene1, vUv);
+    gl_FragColor = texture2D(tScene1, sceneUv(tScene1, vUv, uSceneUv1));
     return;
   }
   if (uProgress >= 1.0) {
-    gl_FragColor = texture2D(tScene2, vUv);
+    gl_FragColor = texture2D(tScene2, sceneUv(tScene2, vUv, uSceneUv2));
     return;
   }
 
@@ -122,7 +125,7 @@ void main() {
 
   vec3 s1 = vec3(0.0);
   vec3 s2 = vec3(0.0);
-  if (cut < 1.0) s1 = chromaticAberration(tScene1, uv1, modulator * rampCA * bn.r);
-  if (cut > 0.0) s2 = chromaticAberration(tScene2, uv2, modulator * (1.0 - rampCA) * bn.g);
+  if (cut < 1.0) s1 = chromaticAberration(tScene1, uSceneUv1, uv1, modulator * rampCA * bn.r);
+  if (cut > 0.0) s2 = chromaticAberration(tScene2, uSceneUv2, uv2, modulator * (1.0 - rampCA) * bn.g);
   gl_FragColor = vec4(clamp(mix(s1, s2, cut), 0.0, 1.0), 1.0);
 }

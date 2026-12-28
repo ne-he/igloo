@@ -30,6 +30,15 @@ uniform float uAspect;
 uniform float uDtRatio;
 `
 
+// uv layar 0..1 -> uv RT scene. Isi scene bisa cuma memenuhi pojok kiri bawah RT (SceneComposer.setRegion),
+// jadi uv dijepit setengah texel di dalam batas isi supaya filter linear tidak membaca sisa frame lama.
+ShaderChunk.igloo_sceneuv = /* glsl */ `
+vec2 sceneUv(sampler2D tex, vec2 uv, vec2 region) {
+  vec2 halfTexel = 0.5 / vec2(textureSize(tex, 0));
+  return clamp(uv * region, halfTexel, region - halfTexel);
+}
+`
+
 // Konversi ruang warna (buffer tengah linear HalfFloat, LUT dikerjakan di sRGB).
 ShaderChunk.igloo_colorspace = /* glsl */ `
 vec3 linearToSrgb(vec3 c) {

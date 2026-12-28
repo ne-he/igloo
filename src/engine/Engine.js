@@ -3,7 +3,7 @@ import {
   CustomBlending, AddEquation, OneFactor, OneMinusSrcAlphaFactor,
 } from 'three'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
-import { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, SMAAPreset, BlendFunction } from 'postprocessing'
+import { EffectComposer, RenderPass, EffectPass, BloomEffect, FXAAEffect, BlendFunction } from 'postprocessing'
 import gsap from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { bus } from './Bus.js'
@@ -12,6 +12,7 @@ import { Input } from './Input.js'
 import { Scroll, SCROLL } from './Scroll.js'
 import { SceneComposer } from './SceneComposer.js'
 import { AdaptiveDPR } from './AdaptiveDPR.js'
+import { transitionLoad, TRANSITION_SCALE_DROP } from './transitionLoad.js'
 import { renderTargetType } from './rtType.js'
 import { CompositeMaterial, createFullscreenTriangle } from '../compositor/CompositeMaterial.js'
 import { compileToTarget } from './BaseScene.js'
@@ -66,7 +67,7 @@ void main() {
 
 /**
  * Engine: satu renderer WebGL2, satu loop (gsap.ticker), scene per section ke RT sendiri,
- * composite fullscreen, lalu Bloom + SMAA (encode sRGB) ke layar. Engine tidak meng-import scene:
+ * composite fullscreen, lalu Bloom + FXAA (encode sRGB) ke layar. Engine tidak meng-import scene:
  * scene didaftarkan dari main.js dan bicara lewat bus + uniform global.
  */
 export class Engine {
@@ -143,7 +144,9 @@ export class Engine {
     this._savedRes = new Vector2()
     this.bloom = new BloomEffect({ ...BLOOM, mipmapBlur: true, blendFunction: BlendFunction.SCREEN })
     this.composer.addPass(new EffectPass(this.mainCamera, this.bloom))
-    this.composer.addPass(new EffectPass(this.mainCamera, new SMAAEffect({ preset: SMAAPreset.HIGH })))
+    // Pass terakhir (haluskan tepi + encode sRGB ke layar). igloo memakai SMAA high (3 pass layar penuh). Diganti
+    // FXAA 28 Des 2026: di Iris Xe 1080p naik dari sekitar 49 ke 58 fps, bedanya tidak terlihat di zoom 3x.
+    this.composer.addPass(new EffectPass(this.mainCamera, new FXAAEffect()))
 
     this._bindInput()
     this._onResize = () => this.resize()
@@ -339,11 +342,20 @@ export class Engine {
     bus.emit('resize', { width: w, height: h, W, H, aspect: w / h })
   }
 
-  _renderSection(scene, progress, frame) {
+  _renderSection(scene, progress, frame, scale = 1) {
+    // skala < 1: scene digambar di sebagian RT. uResolution = luas gambar, jadi gl_FragCoord / uResolution dan
+    // ukuran titik di shader scene tetap benar. Dikembalikan ke ukuran penuh untuk composite dan UI.
+    const { width, height } = scene.composer.rtScene
+    const w = Math.max(1, Math.round(width * scale))
+    const h = Math.max(1, Math.round(height * scale))
+    scene.composer.setRegion(w, h)
+    this.globals.uResolution.value.set(w, h)
     scene.progress = progress
     scene.update(frame)
     scene.camera.update(this.input.position11, frame.time, frame.ratio)
-    return scene.composer.render(scene, scene.camera)
+    const out = scene.composer.render(scene, scene.camera)
+    this.globals.uResolution.value.set(width, height)
+    return out
   }
 
   _render(ticker) {
@@ -360,13 +372,17 @@ export class Engine {
     const frame = { time, ratio, delta: ticker.delta, scroll: this.scroll, input: this.input, engine: this }
     const u = this.composite.uniforms
     const dp = this.detail ? u.uDetailProgress.value : 0
+    const load = next ? transitionLoad(st.transition) : 0
     // Detail terbuka penuh: scene scroll tidak dirender dan tidak di-update sama sekali (hemat GPU).
     // Composite tidak membaca tScene1/tScene2 saat uDetailProgress = 1, jadi tekstur lama aman dibiarkan.
     if (dp < 1) {
-      const t1 = this._renderSection(cur, st.current.progress, frame)
-      const t2 = next ? this._renderSection(next, st.next.progress, frame) : t1
+      const scale = 1 - TRANSITION_SCALE_DROP * load
+      const t1 = this._renderSection(cur, st.current.progress, frame, scale)
+      const t2 = next ? this._renderSection(next, st.next.progress, frame, scale) : t1
       u.tScene1.value = t1
       u.tScene2.value = t2
+      u.uSceneUv1.value.copy(cur.composer.uvScale)
+      u.uSceneUv2.value.copy((next || cur).composer.uvScale)
     }
     u.uProgress.value = st.transition
     if (this.detail) {

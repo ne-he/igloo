@@ -64,14 +64,16 @@ export class LutMaterial extends ShaderMaterial {
       vertexShader: FULLSCREEN_VERT,
       fragmentShader: /* glsl */ `
         #include <igloo_colorspace>
+        #include <igloo_sceneuv>
         uniform sampler2D tDiffuse;
+        uniform vec2 uSceneUv;
         uniform highp sampler3D tLUT;
         uniform float uLutSize;
         uniform float uIntensity;
         uniform float uGradientAlpha;
         varying vec2 vUv;
         void main() {
-          vec3 lin = texture2D(tDiffuse, vUv).rgb;
+          vec3 lin = texture2D(tDiffuse, sceneUv(tDiffuse, vUv, uSceneUv)).rgb;
           vec3 s = linearToSrgb(clamp(lin, 0.0, 1.0));
           vec3 uvw = (s * (uLutSize - 1.0) + 0.5) / uLutSize;
           vec3 graded = mix(s, texture(tLUT, uvw).rgb, uIntensity);

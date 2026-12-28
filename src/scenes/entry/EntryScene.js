@@ -18,6 +18,7 @@ import {
 } from './Room.js'
 import { EntryPostMaterial } from './EntryPost.js'
 import { loadVolume } from './volumes.js'
+import { SPIN, startAngle, arrival } from './spin.js'
 import { VolumeParticles, PARTICLES, particleQuality, simTargetType } from './Particles.js'
 import { FluidSim } from './Fluid.js'
 import { LinksUI } from './LinksUI.js'
@@ -188,13 +189,10 @@ export class EntryScene extends BaseScene {
     const link = links[this.linkIndex]
     const pu = this.particles.uniforms
     this.particles.setVolume(this.volumes[this.linkIndex], link.scale)
-    // mulai dari pov kanan, menghadap depan setelah PARTICLES.frontDelay detik
-    pu.uRotation.value = 1.5 * PI + PARTICLES.rotationSpeed * PARTICLES.frontDelay
+    // mulai dari pov kanan, menghadap depan setelah SPIN.frontDelay detik
+    this._pose(SPIN.frontDelay)
+    this._arrived = true // ganti link = pengunjung sudah di ruang, putaran tidak menunggu lagi
     gsap.fromTo(pu.uAdditionalNoise, { value: 1 }, { value: 0, duration: 0.5, ease: 'power2.inOut', overwrite: true })
-    // titik tujuan (tambahan kita, Particles.js PARTICLES.assign): partikel ditarik ke titik bentuk baru yang
-    // terdekat dengan posisi awalnya, supaya tidak cuma mewarisi jejak bentuk lama (bagian di luar jejak bolong)
-    const asg = this.particles.assign
-    gsap.fromTo(pu.uAssign, { value: asg.amount }, { value: 0, duration: asg.duration, ease: 'sine.inOut', overwrite: true })
     // lantai: additionalTime += 4 x -dir dalam 3 s power4.out (target dikumpulkan supaya ganti beruntun tidak hilang)
     this._floorTarget += 4 * -dir
     gsap.to(this.floorTime, { additional: this._floorTarget, duration: 3, ease: 'power4.out', overwrite: true })
@@ -203,7 +201,18 @@ export class EntryScene extends BaseScene {
     bus.emit('audio_play', { name: 'ui-long' })
   }
 
+  /** Pasang bentuk di pov kanan supaya menghadap depan `delay` detik lagi, partikel ditarik ke pose itu. */
+  _pose(delay) {
+    const pu = this.particles.uniforms
+    pu.uRotation.value = startAngle(delay)
+    // titik tujuan (tambahan kita, Particles.js PARTICLES.assign): partikel ditarik ke titik bentuk baru yang
+    // terdekat dengan posisi awalnya, supaya tidak cuma mewarisi jejak bentuk lama (bagian di luar jejak bolong)
+    const asg = this.particles.assign
+    gsap.fromTo(pu.uAssign, { value: asg.amount }, { value: 0, duration: asg.duration, ease: 'sine.inOut', overwrite: true })
+  }
+
   onHide() {
+    this._arrived = false // datang lagi = bentuk menunggu di pov kanan lagi
     // scene tidak dirender lagi: bunyi partikel ke nol (igloo: onHide entry menolkan suara portal dan partikel)
     this._sendParticleSound(0)
   }
@@ -297,6 +306,15 @@ export class EntryScene extends BaseScene {
     this.particles.points.visible = this.simOk && room > 0.001
     if (this._simLast === null) this._simLast = time
     const dt = time - this._simLast
+    // kedatangan: bentuk menunggu di pov kanan sampai kamera hampir diam di ruang, lalu berputar masuk ke depan.
+    // Pose dipasang saat partikel mulai tampil (masih jauh dan samar), bukan di depan mata.
+    if (!this.particles.points.visible) this._arrived = this._posed = false
+    else if (!this._arrived && !this._posed) {
+      this._posed = true
+      this._pose(SPIN.arriveDelay)
+    }
+    const come = this._arrived ? 1 : arrival(pc)
+    if (come >= 1) this._arrived = true
     // throttle: minimal 15 ms per langkah sim (waktu beku saat screenshot = sim ikut beku)
     if (this.particles.points.visible && dt * 1000 >= PARTICLES.minStepMs) {
       this._simLast = time
@@ -305,7 +323,7 @@ export class EntryScene extends BaseScene {
         this.fluid.step(sdt, input.position01)
         pu.tFluid.value = this.fluid.velocity.value
       }
-      this.particles.update({ dt: sdt, camera: this.camera, object: this.particlesSlot })
+      this.particles.update({ dt: sdt, camera: this.camera, object: this.particlesSlot, spin: come })
     } else if (!this.particles.points.visible) {
       this._simLast = time
     }

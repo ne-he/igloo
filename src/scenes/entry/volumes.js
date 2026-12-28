@@ -3,7 +3,7 @@ import { Data3DTexture, RGBAFormat, UnsignedByteType, LinearFilter, ClampToEdgeW
 // Loader volume SDF .vol (format ditulis tools/volumes/build_volumes.py):
 //   header 16 byte 'SDF1' + res + panjang gzip + cadangan, lalu gzip dari 4 bidang planar R,G,B,A
 //   yang di-delta per baris x. Dekompresi pakai DecompressionStream bawaan browser (tanpa dependensi npm).
-// Hasil: Data3DTexture RGBA8 linear (bukan sRGB), rgb = gradient * 0.5 + 0.5, a = jarak / 4 + 0.5.
+// Hasil: Data3DTexture RGBA8 linear (bukan sRGB), rgb = gradient * 0.5 + 0.5, a = jarak + 0.5 (rentang VOLUME_RANGE).
 
 const cache = new Map()
 

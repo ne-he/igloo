@@ -15,7 +15,9 @@ export class EntryPostMaterial extends ShaderMaterial {
     super({
       vertexShader: FULLSCREEN_VERT,
       fragmentShader: /* glsl */ `
+        #include <igloo_sceneuv>
         uniform sampler2D tDiffuse;
+        uniform vec2 uSceneUv;
         uniform sampler2D tBlue;
         uniform sampler2D tMask;
         uniform float uRingProximity;
@@ -55,7 +57,7 @@ export class EntryPostMaterial extends ShaderMaterial {
             uv += (vec2(g, fract(g * 7.13)) - 0.5) * 0.01 * uSquare.z * prox * step(0.35, g);
           }
           // eksposur scene (linear): dunia entry sangat terang, bloom global ambang 0.2 menaikkan semuanya lagi
-          vec3 col = texture2D(tDiffuse, uv).rgb * uExposure;
+          vec3 col = texture2D(tDiffuse, sceneUv(tDiffuse, uv, uSceneUv)).rgb * uExposure;
           if (prox > 0.0 && min(col.r, min(col.g, col.b)) < 0.999) {
             vec3 hsv = rgb2hsv(max(col, 0.0));
             hsv.y = clamp(hsv.y + 0.05 * prox, 0.0, 1.0);

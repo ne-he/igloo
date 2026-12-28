@@ -1,3 +1,4 @@
+import { SPIN, spinRate, startAngle } from './spin.js'
 import {
   WebGLRenderTarget, FloatType, HalfFloatType, RGBAFormat, NearestFilter, ClampToEdgeWrapping, DataTexture,
   RawShaderMaterial, ShaderMaterial, GLSL3, BufferGeometry, Float32BufferAttribute, Points, Color, Vector3,
@@ -48,11 +49,7 @@ export const PARTICLES = {
   // size / jarak * resY / 1300 di kamera kita, jadi dikali faktor ini (diukur dari crop ref vs screenshot kita).
   sizeTune: 1.8,
   light: new Vector3(-0.75, 1, -0.1),
-  rotationSpeed: 0.75, // rad/s, uRotation turun terus
-  // Sesudah ganti link bentuk mulai agak menyamping (pov kanan) lalu berputar masuk, dan tepat menghadap depan
-  // setelah sekian detik, kira-kira saat partikel sudah rapi dan orang mulai memperhatikan (permintaan 24 Okt 2026).
-  // igloo asli mulai dari depan (0), jadi bentuk keburu menyamping ke kiri waktu baru kelihatan.
-  frontDelay: 1.4,
+  // ritme putar bentuk (kecepatan, jeda sampai menghadap depan) ada di spin.js
   // Pre-sim sebelum pertama tampil. igloo: 1 detik. Bentuk kita (tabung tipis, rongga) baru rapi sesudah sekitar
   // 2 detik (screenshot m7b_n9.500 dengan 1 detik masih berkabut di tengah), jadi 2 detik disimulasikan dengan
   // langkah besar: 40 langkah x ratio 3 (= 120 frame 60 Hz). Biaya GPU sama dengan 40 langkah biasa.
@@ -188,7 +185,11 @@ void main() {
 }
 `
 
+// rentang jarak di kanal A volume (sama dengan RANGE di tools/volumes/build_volumes.py)
+export const VOLUME_RANGE = 0.5
+
 const SIM_FRAG = /* glsl */ `${SIM_HEAD}
+#define VOLUME_RANGE ${VOLUME_RANGE.toFixed(3)}
 uniform sampler2D tPos;
 uniform sampler2D tVel;
 uniform sampler2D tFluid;
@@ -231,7 +232,7 @@ void main() {
   vec3 q = lp / uCube * uVolumeScale + 0.5;
   vec4 s = texture(tVolume, q);
   vec3 gv = s.rgb * 2.0 - 1.0;
-  float d = (s.a * 2.0 - 1.0) * 2.0;
+  float d = (s.a * 2.0 - 1.0) * VOLUME_RANGE;
   // di luar kotak volume nilai tepi di-clamp: tambah jarak ke kotak dan arahkan gradient ke pusat
   vec3 outBox = max(abs(q - 0.5) - 0.5, 0.0);
   float ob = length(outBox);
@@ -268,7 +269,7 @@ void main() {
     vec3 lh = vec3(cs * home.x + sn * home.z, home.y, -sn * home.x + cs * home.z);
     vec3 qh = lh / uCube * uVolumeScale + 0.5;
     vec4 sh = texture(tVolume, qh);
-    float dh = (sh.a * 2.0 - 1.0) * 2.0;
+    float dh = (sh.a * 2.0 - 1.0) * VOLUME_RANGE;
     vec3 gh = sh.rgb * 2.0 - 1.0;
     vec3 obh = max(abs(qh - 0.5) - 0.5, 0.0);
     if (length(obh) > 0.0) { dh += length(obh); gh = qh - 0.5; }
@@ -429,7 +430,7 @@ export class VolumeParticles {
         tFluid: { value: null },
         tVolume: { value: null },
         uVolumeScale: { value: 1.2 },
-        uRotation: { value: 1.5 * Math.PI },
+        uRotation: { value: startAngle(SPIN.arriveDelay) }, // presim langsung di pose menunggu
         uRatio: { value: 1 },
         uTime: { value: 0 },
         uInteract: { value: 0 },
@@ -577,12 +578,13 @@ export class VolumeParticles {
    * Satu langkah sim dari scene (scene yang mengatur throttle minimal PARTICLES.minStepMs per langkah).
    * @param {object} o
    * @param {number} o.dt detik sejak langkah sebelumnya
+   * @param {number} [o.spin] 0..1 pengali putaran (0 = menunggu kamera sampai, lihat spin.js)
    * @param {import('three').Camera} o.camera
    * @param {import('three').Object3D} o.object grup induk partikel (matrixWorld)
    */
-  update({ dt, camera, object }) {
+  update({ dt, camera, object, spin = 1 }) {
     const u = this.uniforms
-    u.uRotation.value -= dt * PARTICLES.rotationSpeed
+    u.uRotation.value -= dt * spinRate(u.uRotation.value) * spin
     // matriks proyeksi partikel -> layar dan sumbu kamera (dorongan fluida searah layar)
     camera.updateMatrixWorld()
     u.uMVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(object.matrixWorld)

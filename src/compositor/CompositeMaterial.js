@@ -27,6 +27,8 @@ export class CompositeMaterial extends ShaderMaterial {
         tBlue: { value: null },
         uBlueOffset: { value: new Vector2() },
         uProgress: { value: 0 },
+        uSceneUv1: { value: new Vector2(1, 1) },
+        uSceneUv2: { value: new Vector2(1, 1) },
         // cabang detail (M6): diisi Engine kalau scene detail terdaftar
         tDetail: { value: null },
         uDetailProgress: { value: 0 },
