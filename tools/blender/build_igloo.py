@@ -559,7 +559,7 @@ def export_glb(obj, path):
     bpy.ops.object.select_all(action='DESELECT')
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_yup=True,
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, use_active_scene=True, export_format='GLB', export_yup=True,
                               export_normals=False, export_texcoords=True, export_attributes=True,
                               export_materials='NONE', export_apply=True)
     print(f'[export] {os.path.relpath(path, ROOT)} {os.path.getsize(path) / 1024:.1f} KB', flush=True)

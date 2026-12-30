@@ -371,7 +371,7 @@ def export_decimated(obj, path, size_x, size_z, target_tris):
     bpy.ops.object.modifier_apply(modifier=mod.name)
     set_planar_uv(obj, size_x, size_z)
     out_tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
-    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_yup=True,
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, use_active_scene=True, export_format='GLB', export_yup=True,
                               export_normals=False, export_texcoords=False, export_materials='NONE',
                               export_apply=True)
     print(f'[export] {os.path.relpath(path, ROOT)} {out_tris} tris, {os.path.getsize(path) / 1024:.1f} KB', flush=True)

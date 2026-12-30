@@ -602,7 +602,7 @@ def bake_to(obj, path, size, kind, non_color=False, filt=('DIRECT', 'INDIRECT', 
 
 def export_glb(obj, path):
     activate(obj)
-    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_yup=True,
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, use_active_scene=True, export_format='GLB', export_yup=True,
                               export_normals=False, export_texcoords=True, export_attributes=True,
                               export_materials='NONE', export_apply=True)
     print(f'[export] {os.path.relpath(path, ROOT)} {os.path.getsize(path) / 1024:.1f} KB', flush=True)

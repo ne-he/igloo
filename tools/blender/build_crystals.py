@@ -95,7 +95,18 @@ def unit(v):
 
 # ---------- helper Blender ----------
 def reset_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if bpy.app.background:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+    else:
+        # dijalankan di Blender yang sedang dibuka (MCP): scene sendiri, scene pemilik laptop tidak disentuh
+        old = bpy.data.scenes.get('igloo_build')
+        new = bpy.data.scenes.new('igloo_build_next')
+        bpy.context.window.scene = new
+        if old:
+            for o in list(old.objects):
+                bpy.data.objects.remove(o)
+            bpy.data.scenes.remove(old)
+        new.name = 'igloo_build'
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
@@ -212,7 +223,7 @@ def save_bake(img, path):
 
 def export_glb(obj, path, normals=True, uvs=True):
     activate(obj)
-    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_yup=True,
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, use_active_scene=True, export_format='GLB', export_yup=True,
                               export_normals=normals, export_texcoords=uvs, export_materials='NONE',
                               export_tangents=False, export_attributes=False, export_apply=True)
     print(f'[export] {os.path.relpath(path, ROOT)} {tri_count(obj)} tris, {len(obj.data.vertices)} vert, '
@@ -265,9 +276,12 @@ def maprange(nt, v, a, b, c=0.0, d=1.0, smooth=True):
 # cuts = daftar (jumlah, sudut elevasi min/maks derajat, fraksi potong min/maks) per kelompok bidang.
 CRYSTALS = {
     'crystal1': dict(  # serpih tinggi bergerigi: ujung atas runcing miring, condong, bawah patah
-        seed=11, half=(0.58, 0.5, 1.32), cavity=(0.42, 0.32, 0.78), shear=(0.2, 0.06),
+        seed=11, half=(0.66, 0.5, 1.32), shear=(0.2, 0.06),
         cuts=[(4, 28, 62, 0.25, 0.5), (3, -68, -30, 0.14, 0.34), (8, -25, 25, 0.1, 0.3)],
         notches=3, notch_size=(0.22, 0.36), chips=56, target=6700,
+        # jendela (30 Des 2026): satu bidang patah lebar di depan logo NW, bebas takik, chip, dan retakan.
+        # normal = arah hadap bidang (Blender, -Y = kamera), depth = jarak bidang dari pusat, center/radius = elips x z
+        window=dict(normal=(-0.05, -1.0, 0.10), depth=0.33, center=(0.0, 0.0), radius=(0.60, 0.52)),
     ),
     'crystal2': dict(  # lempeng tebal: muka lebar menghadap kamera, pojok dan tepi terpotong
         seed=22, half=(1.1, 0.44, 1.05), cavity=(0.7, 0.3, 0.68), shear=(0.05, 0.0),
@@ -308,6 +322,17 @@ def convex_base(cfg, rng):
         # muka lebar depan/belakang dibuat tidak sejajar (lempeng terasa dipahat, bukan papan)
         cut((rng.uniform(-0.25, 0.25), -1, rng.uniform(-0.25, 0.25)), 0.12)
         cut((rng.uniform(-0.25, 0.25), 1, rng.uniform(-0.25, 0.25)), 0.1)
+    def cut_at(n, d):
+        n = unit(n)
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=Vector(n * d),
+                               plane_no=Vector(n), clear_outer=True)
+        edges = [e for e in bm.edges if e.is_boundary]
+        if edges:
+            bmesh.ops.contextual_create(bm, geom=edges)
+        planes.append((n, d))
+
+    if cfg.get('window'):
+        cut_at(cfg['window']['normal'], cfg['window']['depth'])
     for count, el0, el1, f0, f1 in cfg['cuts']:
         az0 = rng.uniform(0, 2 * math.pi)
         for k in range(count):
@@ -330,6 +355,16 @@ def convex_base(cfg, rng):
     return bm, sheared
 
 
+def window_mask(co, cfg, pad=1.0):
+    """1 di dalam jendela bersih (muka depan, elips x z), 0 di luar. Tanpa cfg window = nol semua."""
+    w = cfg.get('window')
+    if not w:
+        return np.zeros(len(co))
+    e = np.hypot((co[:, 0] - w['center'][0]) / (w['radius'][0] * pad), (co[:, 2] - w['center'][1]) / (w['radius'][1] * pad))
+    e = e + (fbm3(co * 4.0, 3, cfg['seed'] + 9) - 0.5) * 0.5  # tepi jendela bergerigi, bukan lonjong rapi
+    return smoothstep(1.12, 0.92, e) * (co[:, 1] < 0.02)
+
+
 def add_notches(obj, cfg, rng):
     """Takik bertingkat: boolean kotak miring yang menggigit pojok/tepi polihedron."""
     co = get_co(obj)
@@ -338,6 +373,8 @@ def add_notches(obj, cfg, rng):
         d = unit(rng.normal(0, 1, 3) * np.array([1, 0.6, 1]))
         p = co[np.argmax(co @ d)]
         s = rng.uniform(*cfg.get('notch_size', (0.35, 0.6)))
+        if window_mask(p[None], cfg, 1.35)[0] > 0:
+            continue
         bm = bmesh.new()
         bmesh.ops.create_cube(bm, size=1.0)
         cutter = obj_from_bm(f'notch{k}', bm)
@@ -391,6 +428,7 @@ def chip_surface(obj, cfg, planes, rng):
     Pusat chip condong ke tepi polihedron. Mengembalikan masker 'remuk' per vertex."""
     co = get_co(obj)
     nrm = get_vnormals(obj)
+    win = window_mask(co, cfg)
     s = np.stack([np.abs(co @ n - h) for n, h in planes], 1)
     s.sort(1)
     edge0 = np.exp(-(s[:, 1] / 0.08) ** 2)
@@ -418,7 +456,7 @@ def chip_surface(obj, cfg, planes, rng):
         q = p - n0 * depth
         d = (co - q) @ n
         # dibatasi supaya bidang yang miring tajam tidak menggali tembus volume (jadi teras, bukan jurang)
-        push = np.clip(d, 0.0, depth * 1.8 + 0.015) * w
+        push = np.clip(d, 0.0, depth * 1.8 + 0.015) * w * (1 - win)
         co -= n[None, :] * push[:, None]
         hit = push > 1e-4
         crush = np.maximum(crush, (w * (1 - w) * 4.0) * hit + 0.3 * hit)
@@ -426,9 +464,9 @@ def chip_surface(obj, cfg, planes, rng):
     s.sort(1)
     edge = np.exp(-(s[:, 1] / 0.05) ** 2)
     # gelombang halus supaya faset tidak terlalu sempurna
-    co += nrm * ((fbm3(co * 3.0, 3, cfg['seed']) - 0.5) * 0.016)[:, None]
+    co += nrm * ((fbm3(co * 3.0, 3, cfg['seed']) - 0.5) * 0.016 * (1 - 0.7 * win))[:, None]
     set_co(obj, co)
-    return np.clip(np.maximum(crush, edge), 0, 1)
+    return np.clip(np.maximum(crush, edge), 0, 1) * (1 - win), win
 
 
 def cavity_shell(cfg, scale=1.0):
@@ -500,11 +538,15 @@ def crystal_materials(mask_name='mask'):
     nt.links.new(tc, vor.inputs['Vector'])
     crack = maprange(nt, vor.outputs['Distance'], 0.0, 0.035, 1.0, 0.0)  # garis retak tipis
     crack_mask = maprange(nt, noise(nt, tc, 2.4, 3.0), 0.45, 0.6)  # retak hanya di sebagian muka
+    win = nt.nodes.new('ShaderNodeAttribute')
+    win.attribute_name = 'win'
+    clear = nmath(nt, 'SUBTRACT', 1.0, nmath(nt, 'MULTIPLY', win.outputs['Fac'], 0.85))  # jendela bersih
+    crack_mask = nmath(nt, 'MULTIPLY', crack_mask, clear)
     crush_n = noise(nt, tc, 55.0, 8.0, 0.65)  # remuk kristalin halus
     crush_amt = nmath(nt, 'ADD', nmath(nt, 'MULTIPLY', mask, 0.9), 0.08)
     h = nmath(nt, 'MULTIPLY', nmath(nt, 'MULTIPLY', crack, crack_mask), 0.5)
     h = nmath(nt, 'ADD', h, nmath(nt, 'MULTIPLY', crush_n, crush_amt))
-    h = nmath(nt, 'ADD', h, nmath(nt, 'MULTIPLY', noise(nt, tc, 9.0, 2.0), 0.12))
+    h = nmath(nt, 'ADD', h, nmath(nt, 'MULTIPLY', noise(nt, tc, 9.0, 2.0), nmath(nt, 'MULTIPLY', clear, 0.12)))
     bump = nt.nodes.new('ShaderNodeBump')
     bump.inputs['Strength'].default_value = 0.55
     bump.inputs['Distance'].default_value = 0.02
@@ -532,6 +574,9 @@ def crystal_materials(mask_name='mask'):
     smudge = nmath(nt, 'MULTIPLY', smudge, 0.78)
     r = nmath(nt, 'ADD', nmath(nt, 'MULTIPLY', r, nmath(nt, 'SUBTRACT', 1.0, smudge)),
               nmath(nt, 'MULTIPLY', smudge, 0.14), clamp=True)
+    win = nt.nodes.new('ShaderNodeAttribute')
+    win.attribute_name = 'win'
+    r = nmath(nt, 'MULTIPLY', r, nmath(nt, 'SUBTRACT', 1.0, nmath(nt, 'MULTIPLY', win.outputs['Fac'], 0.3)))
     comb = nt.nodes.new('ShaderNodeCombineColor')
     for k in range(3):
         nt.links.new(r, comb.inputs[k])
@@ -550,7 +595,7 @@ def build_crystal(name, cfg):
     apply_mod(base, 'REMESH', mode='VOXEL', voxel_size=VOXEL_HI, adaptivity=0.0, use_smooth_shade=False)
     dropped = keep_largest_part(base)
     print(f'[{name}] remesh {tri_count(base)} tris, buang {dropped} komponen dalam, {time.time() - t0:.1f}s', flush=True)
-    mask = chip_surface(base, cfg, planes, rng)
+    mask, win = chip_surface(base, cfg, planes, rng)
     print(f'[{name}] chip {time.time() - t0:.1f}s', flush=True)
 
     # HIGH: salinan rapat + rongga, atribut masker untuk shader bake
@@ -558,21 +603,23 @@ def build_crystal(name, cfg):
     high.data = base.data.copy()
     high.name = name + '_high'
     link(high)
-    attr = high.data.color_attributes.new('mask', 'FLOAT_COLOR', 'POINT')
-    cols = np.ones((len(mask), 4))
-    cols[:, 0] = cols[:, 1] = cols[:, 2] = mask
-    attr.data.foreach_set('color', cols.ravel())
-    cav = fit_cavity(base, cfg)
-    print(f'[{name}] skala rongga {cav:.2f}', flush=True)
-    join_shell(high, cavity_shell(cfg, cav))
-    save_fit(name, [round(h * cav, 4) for h in cfg['cavity']])
+    for an, data in (('mask', mask), ('win', win)):
+        attr = high.data.attributes.new(an, 'FLOAT', 'POINT')
+        attr.data.foreach_set('value', data.astype(np.float32))
+    # rongga cuma dipakai kristal lama (dibuang lagi oleh strip_cavity.py), kristal baru tidak membuatnya
+    if cfg.get('cavity'):
+        cav = fit_cavity(base, cfg)
+        print(f'[{name}] skala rongga {cav:.2f}', flush=True)
+        join_shell(high, cavity_shell(cfg, cav))
+        save_fit(name, [round(h * cav, 4) for h in cfg['cavity']])
 
     # LOW: decimate + rongga + tepi tajam di sudut > 35 derajat
     low = base
     low.name = name
     decimate_to(low, cfg['target'] - 320)
     print(f'[{name}] decimate {time.time() - t0:.1f}s', flush=True)
-    join_shell(low, cavity_shell(cfg, cav))
+    if cfg.get('cavity'):
+        join_shell(low, cavity_shell(cfg, cav))
     for p in low.data.polygons:
         p.use_smooth = True
     low.data.set_sharp_from_angle(angle=math.radians(35))
