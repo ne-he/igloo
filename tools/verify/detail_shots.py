@@ -13,7 +13,7 @@ Langkah:
   4. Sapuan mouse di atas panel (jejak + scramble), panel discroll sampai chip link terlihat, klik chip
      (window.open di-stub, tidak buka tab).
   5. Scroll panel di viewport pendek (scrollMax > 0).
-  6. Back browser menutup detail (frame tengah tutup ~ ref 09), scroll aktif lagi sesudah 1 s,
+  6. Back browser menutup detail (terbang mundur 1.7 s), scroll terkunci sampai kristal utuh,
      salinan a11y panel disembunyikan.
   7. Forward membuka lagi, Escape menutup.
   8. Back saat transisi buka: navigasi ditunda, akhirnya tertutup di '/'.
@@ -244,9 +244,10 @@ def phase_back_forward(page, frames):
     page.evaluate('__igloo.pauseTweens(false); window.__t0 += performance.now() - window.__p0; 0')
     print(f"  frame tutup t~0.45s state={s['state']} dp={s['dp']:.3f} path={s['path']}")
     check('back browser -> closing, path /', s['state'] == 'closing' and s['path'] == '/')
-    page.wait_for_function('performance.now() - window.__t0 >= 1100', timeout=5000)
-    check('scroll aktif lagi sesudah 1 s', state(page)['scrollEnabled'])
+    check('scroll terkunci selama terbang mundur', not s['scrollEnabled'])
     wait_state(page, "s.state === 'closed' && s.dp === 0", 5000)
+    took = page.evaluate('performance.now() - window.__t0')
+    check('scroll aktif lagi begitu kristal utuh, paling lama 2.2 s', state(page)['scrollEnabled'] and took < 2200, f'{took:.0f} ms')
     frames['closed'] = shot(page, 'closed')
     check('detail tertutup penuh (dp 0)', True)
     a = page.evaluate(A11Y_JS)

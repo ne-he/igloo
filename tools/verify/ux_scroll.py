@@ -93,25 +93,38 @@ def wait_guide(page, cond_js, timeout=30000):
     page.wait_for_function(f'(() => {{ const g = __igloo.engine.ui.guide.debugState(); return {cond_js} }})()', timeout=timeout)
 
 
+# Perekam di dalam halaman, tiap frame sejak dimuat. Dulu state di-poll dari Python sesudah beberapa screenshot: satu
+# screenshot menahan halaman sekitar 1 s, jadi peek bisa lewat tanpa terekam (gagal palsu, 30 Des 2026).
+RECORD_JS = '''(() => {
+  const rec = window.__rec = { peek: [], introSeen: false, introCue: false }
+  const tick = () => {
+    requestAnimationFrame(tick)
+    const k = window.__igloo, guide = k?.engine?.ui?.guide
+    if (!guide) return
+    const g = guide.debugState(), s = k.state()
+    // batasnya introDone (intro UI selesai), bukan intro.running: timeline utama masih bergerak sebentar sesudahnya
+    if (!g.log.some((e) => e.what === 'introDone')) { rec.introSeen = true; rec.introCue = rec.introCue || g.cueVisible }
+    if (g.peekCount > 0 && rec.peek.length < 6000) rec.peek.push({ t: g.time, n: s.n, next: !!s.next, count: g.peekCount,
+      motion: g.motion, cue: g.cueVisible, pulse: k.engine.ui.scrollCue.pulseT, start: g.start })
+  }
+  requestAnimationFrame(tick)
+})()'''
+
+
 def record_peek(page, tag, want_count, timeout_s=30):
-    """Rekam posisi scroll sampai peek ke-want_count selesai. Screenshot sekali di dekat puncak."""
-    samples = []
+    """Tunggu peek ke-want_count selesai lalu ambil rekamannya. Screenshot sekali di dekat puncak (kalau sempat)."""
     peak_shot = None
     t0 = time.time()
-    done_at = None
     while time.time() - t0 < timeout_s:
-        st = page.evaluate('''(() => { const g = __igloo.engine.ui.guide.debugState(), s = __igloo.state()
-          return { t: g.time, n: s.n, next: !!s.next, count: g.peekCount, motion: g.motion, cue: g.cueVisible,
-                   pulse: __igloo.engine.ui.scrollCue.pulseT, start: g.start } })()''')
-        samples.append(st)
+        st = page.evaluate('''(() => { const g = __igloo.engine.ui.guide.debugState()
+          return { n: __igloo.state().n, count: g.peekCount, motion: g.motion, start: g.start } })()''')
         if peak_shot is None and st['motion'] == 'peek' and st['n'] - st['start'] > 0.2:
             peak_shot = shot(page, tag, f'peek{want_count}_peak', ('cue',))
         if st['count'] >= want_count and st['motion'] is None:
-            done_at = done_at or time.time()
-            if time.time() - done_at > 0.3:
-                break
+            break
         page.wait_for_timeout(60)
-    return samples, peak_shot
+    page.wait_for_timeout(300)
+    return page.evaluate('window.__rec.peek'), peak_shot
 
 
 def check_peek(samples, k, peak_shot):
@@ -176,14 +189,14 @@ def desktop(browser, args, errors, w=1024, h=768, tag=None, full=True):
     page.set_default_timeout(120000)
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script(RECORD_JS)
     page.goto(args.url)
     wait_ready(page)
     # mouse di langit kanan atas: tidak menyentuh bata, kristal, atau UI
     page.mouse.move(w * 0.85, h * 0.12)
-    intro = page.evaluate('__igloo.intro.running')
-    g = guide(page)
-    check(f'{w}x{h}: cue belum tampil selama intro', intro and not g['cueVisible'], f'intro {intro} cue {g["cueVisible"]}')
     wait_guide(page, 'g.cueVisible && g.cueShow >= 1', timeout=40000)
+    rec = page.evaluate('({ seen: __rec.introSeen, cue: __rec.introCue })')
+    check(f'{w}x{h}: cue belum tampil sebelum intro UI selesai', rec['seen'] and not rec['cue'], f'intro terekam {rec["seen"]} cue {rec["cue"]}')
     page.wait_for_timeout(900)  # garis selesai tumbuh, segmen sedang berjalan
     g = guide(page)
     fps = page.evaluate('__igloo.state().fps')
