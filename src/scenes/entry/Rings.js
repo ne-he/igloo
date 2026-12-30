@@ -6,7 +6,7 @@ import { ROOM_GRADIENT, WIND_SMOKE, ENTRY_MATH, roomUniforms } from './glsl.js'
 import { RING_Y, FORCEFIELD_Y } from './timeline.js'
 
 // Portal: 3 cincin pecah + forcefield + plasma + asap trail (skill ref 02 bagian 7.1, 7.2, 7.4).
-// Aset cincin: tools/blender/build_entry.py (ring_a 4 keping, ring_b 6 keping, atribut _centr/_rand).
+// Aset cincin: tools/blender/build_entry.py (bongkah es patah + serpihan lepas, atribut _centr/_rand per keping).
 // Urutan varian selang-seling b, a, b seperti layout asli. Semua shader ditulis sendiri.
 const VARIANT = ['ring_b', 'ring_a', 'ring_b']
 const PI = Math.PI
@@ -63,16 +63,20 @@ const RING_FRAG = /* glsl */ `
   void main() {
     vec3 base = texture2D(tMap, vUv).rgb * uExposure;
     float g = texture2D(tGlow, vUv).r;
-    // keping es (audit visual Nov 2026, dulu terbaca plastik abu): rona dingin, retakan halus bercahaya,
-    // pinggir tembus biru, kilau kecil. Normal dari turunan layar.
+    // es patah: rona dingin, pinggir tembus biru, kilap per bidang, kilau kecil. Normal dari turunan layar.
     vec3 V = normalize(cameraPosition - vWorld);
     vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
     if (dot(N, V) < 0.0) N = -N;
     float fr = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
-    base *= vec3(0.9, 0.95, 1.06);
-    float crack = 1.0 - smoothstep(0.0, 0.06, abs(sineNoise(vWorld * 2.6 + 3.1)));
-    base += crack * vec3(0.55, 0.75, 1.0) * 0.18;
-    base += fr * vec3(0.6, 0.8, 1.0) * 0.32;
+    base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 0.62) * vec3(0.98, 1.0, 1.05); // biru bake diredam ke palet ruang
+    // badan es: cahaya ruang dibelokkan oleh bidang patahan, jadi tiap bidang menangkap bagian gradient yang lain
+    // (urat retak dan warna patahan sudah ada di bake Blender)
+    vec3 Nv = mat3(viewMatrix) * N;
+    vec3 through = roomGradient(gl_FragCoord.xy / uResolution + Nv.xy * 0.55) * vec3(0.80, 0.92, 1.08);
+    base = mix(base, through, 0.34 * (1.0 - fr));
+    base += fr * vec3(0.6, 0.8, 1.0) * 0.30;
+    vec3 R = reflect(-V, N);
+    base += pow(max(dot(R, normalize(vec3(0.45, 0.80, 0.35))), 0.0), 18.0) * vec3(0.9, 0.96, 1.0) * 0.38;
     vec3 cell = floor(vWorld * 40.0);
     float h = fract(sin(dot(cell, vec3(12.99, 78.23, 37.71))) * 43758.55);
     base += step(0.988, h) * pow(max(sin(uTime * 2.0 + h * 50.0), 0.0), 8.0) * 0.5;

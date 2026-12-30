@@ -1,6 +1,6 @@
 """Finalisasi aset entry setelah build_entry.py: denoise + isi gutter + WebP/PNG untuk bake, Draco untuk glb.
 
-Pakai (dari root projek):  python tools/blender/finalize_entry.py
+Pakai (dari root projek):  python tools/blender/finalize_entry.py [--rings]   (--rings = cincin saja)
 - Bake warna (ring_a_color, ring_b_color 1024, floor_color 2048): sample rendah (CPU dibagi), jadi noise
   dibersihkan blur gaussian bertopeng (hanya di piksel yang ter-bake, sigma 0.7 px per 1024), lalu piksel di luar
   pulau + margin diisi rata-rata warna pulau supaya mipmap jauh tidak bocor hitam. WebP kualitas 90.
@@ -13,6 +13,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 
 import numpy as np
 from PIL import Image
@@ -93,12 +94,13 @@ def dir_size(path):
 def main():
     os.makedirs(GEO, exist_ok=True)
     total = 0
-    for n in COLOR:
+    skip = {'floor', 'floor_color'} if '--rings' in sys.argv else set()
+    for n in [c for c in COLOR if c not in skip]:
         total += finalize_color(n)
     for n in GLOW:
         total += finalize_glow(n)
     cli = os.path.join(ROOT, 'node_modules', '@gltf-transform', 'cli', 'bin', 'cli.js')
-    for n in GEOS:
+    for n in [g for g in GEOS if g not in skip]:
         src = os.path.join(RAW, f'{n}.glb')
         dst = os.path.join(GEO, f'{n}.glb')
         if not os.path.exists(src):
