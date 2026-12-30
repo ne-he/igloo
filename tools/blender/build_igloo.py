@@ -4,15 +4,16 @@ Pakai (dari root projek):
   "C:/Program Files/Blender Foundation/Blender 5.1/blender.exe" --background --factory-startup \
       --python tools/blender/build_igloo.py -- [--quick] [--no-bake] [--preview] [--only igloo|ground]
       [--samples N] [--ground-samples N] [--tex N]
-  Build penuh yang dipakai (11 Okt 2026, CPU dibagi agent lain): --samples 16 --ground-samples 32 (2048),
-  noise bata dibersihkan blur bertopeng di finalize_igloo.py.
+  Build penuh yang dipakai (30 Des 2026): --only igloo --samples 5 (2048), noise dibersihkan OIDN lewat compositor
+  (lihat denoise). Tanah dan salju tidak ikut dibangun ulang, kikisan bata terlalu kecil untuk mengubah bayangannya.
 Lalu:  python tools/blender/finalize_igloo.py   (gutter fill + WebP + Draco)
 
 Isi:
   70 bata salju bevel (58 di kubah dalam 6 lapis + 1 tutup, 10 di terowongan masuk sepanjang +Z three),
   radius luar 2.6, tinggi -0.55 sampai 3.7, berongga (muka dalam ikut), relief salju lewat noise.
   Bata dibangun sebagai "rounded box" di ruang parameter (u, v, w) lalu dibengkokkan ke kubah elips
-  (u = sepanjang keliling, v = sepanjang meridian, w = tebal). Semua angka dihitung di koordinat three
+  (u = sepanjang keliling, v = sepanjang meridian, w = tebal). Tepi terkikis + gompal (edge_wear), muka berbekas
+  pahat (atribut chisel + brick_material), 30 Des 2026. Semua angka dihitung di koordinat three
   (x kanan, y atas, z ke arah pintu), dikonversi ke Blender (x, -z, y) hanya saat membuat mesh.
 
 Atribut per vertex (nama berawalan _ supaya diekspor glTF, dibaca three dalam huruf kecil):
@@ -77,7 +78,7 @@ THICK = 0.55
 A_MID, B_MID = A_OUT - THICK / 2, B_OUT - THICK / 2
 GAP = 0.034           # setengah celah antar bata
 BEVEL = 0.075
-SEG_LEN = 0.16        # panjang segmen bagian datar
+SEG_LEN = 0.125       # panjang segmen bagian datar (0.16 sampai Des 2026, dirapatkan supaya gompal tepi terbentuk)
 BEVEL_STEPS = 2       # langkah per setengah bevel (bevel 90 derajat = 4 segmen)
 # batas lapis sepanjang meridian (meter busur di elips tengah), sisanya tutup
 S_BOUNDS = [0.0, 0.95, 1.85, 2.68, 3.45, 4.12, 4.62]
@@ -90,10 +91,14 @@ TUN_SEGMENTS = 5      # batu pelengkung per cincin (ganjil supaya ada batu kunci
 TUN_RINGS = [(1.70, 2.45), (2.45, 3.15)]
 EXPLODE = 0.55        # bake meledak: posisi bata = centroid * (1 + EXPLODE) + angkat sedikit
 RELIEF = 0.03        # amplitudo gumpalan salju (meter)
+ERODE = 0.045         # kikisan tepi maksimum (meter), selalu ke dalam jadi celah antar bata tidak pernah tertutup
 INNER_UV_SCALE = 0.3
+CHISEL_DEPTH = 0.05   # dalam cekungan pahat untuk bump (meter)
+CHISEL_TONE = 0.36    # redupnya dasar cekungan di albedo
 UV_PAD = 8 / 2048     # jarak antar pulau UV (8 px di 2048)
 
 rng = np.random.default_rng(20261006)
+rng_c = np.random.default_rng(20261230)  # pahatan dan gompal, terpisah supaya tata letak bata tidak bergeser
 
 
 def smoothstep(e0, e1, x):
@@ -351,11 +356,27 @@ def pack_square(rects):
 
 
 # ---------- bangun mesh ----------
+def edge_wear(P, hs, X):
+    """Kedalaman kikisan per vertex: tepi bata aus tidak rata plus beberapa gompal di rusuk (P = koordinat kotak)."""
+    d = np.sort(hs - np.abs(P), axis=1)
+    edge = 1 - smoothstep(0.0, 0.17, d[:, 1])      # dekat dua muka sekaligus = dekat rusuk
+    corner = 1 - smoothstep(0.0, 0.20, d[:, 2])
+    n = fbm3(X * 4.2, 3, 21.0)
+    w = ERODE * edge * smoothstep(0.38, 0.72, n) + ERODE * 0.6 * corner
+    for _ in range(rng_c.integers(3, 6)):
+        c = rng_c.uniform(-1, 1, 3) * hs
+        ax = rng_c.permutation(3)[:2]
+        c[ax] = np.sign(rng_c.uniform(-1, 1, 2)) * hs[ax]
+        r = rng_c.uniform(0.13, 0.27)
+        w = np.maximum(w, rng_c.uniform(0.04, 0.085) * (1 - smoothstep(0.35 * r, r, np.linalg.norm(P - c, axis=1))))
+    return w
+
+
 def build_igloo():
     bricks, tun_height = layout()
     cap = next(b for b in bricks if b['kind'] == 'cap')
     print(f'[igloo] {len(bricks)} bata, tinggi terowongan {tun_height:.3f}, radius tutup {cap["hs"][0]:.3f}', flush=True)
-    verts, wparam, ids, lights = [], [], [], []
+    verts, wparam, ids, lights, wear = [], [], [], [], []
     quads, quad_uv, quad_face, quad_brick = [], [], [], []
     face_dims = []   # (brick, face) -> (w, h) param
     base = 0
@@ -371,6 +392,7 @@ def build_igloo():
         wparam.append((P[:, 2] / hs[2] + 1) / 2)   # 0 = muka dalam, 1 = muka luar
         ids.append(np.full(len(P), bi))
         lights.append(np.repeat(b['light'][None], len(P), 0))
+        wear.append(edge_wear(P, np.array(hs), X))
         quads.extend([[i + base for i in qq] for qq in q])
         quad_uv.extend(quv)
         quad_face.extend(qf)
@@ -384,6 +406,7 @@ def build_igloo():
     W = np.concatenate(wparam)
     ID = np.concatenate(ids)
     LIGHT = np.concatenate(lights)
+    WEAR = np.concatenate(wear)
     nb = len(bricks)
 
     # pulau UV: satu per muka kubus per bata
@@ -416,6 +439,15 @@ def build_igloo():
     me.from_pydata(to_b(V3).tolist(), [], quads)
     me.update()
     me.uv_layers.new(name='UVMap').data.foreach_set('uv', loop_uv.ravel())
+    # koordinat pahat per sudut muka (meter di bidang muka, arah pahat beda tiap muka). Namanya tanpa garis bawah dan
+    # tipenya vec3, jadi exporter tidak membawanya ke glb.
+    turn = rng_c.uniform(-0.55, 0.55, (nb, 6)) + np.where(np.arange(6) == 5, 0.35, 0.0)
+    chis = np.zeros((len(quads), 4, 3))
+    for qi, (bi, f) in enumerate(zip(quad_brick, quad_face)):
+        ca, sa = math.cos(turn[bi, f]), math.sin(turn[bi, f])
+        for k, (pb, pc) in enumerate(quad_uv[qi]):
+            chis[qi, k] = (ca * pb - sa * pc + bi * 3.7, sa * pb + ca * pc + f * 5.3, 0.0)
+    me.attributes.new(name='chisel', type='FLOAT_VECTOR', domain='CORNER').data.foreach_set('vector', chis.ravel())
     for p in me.polygons:
         p.use_smooth = True
 
@@ -444,7 +476,7 @@ def build_igloo():
     nrm = nrm.reshape(-1, 3)
     N3 = np.stack([nrm[:, 0], nrm[:, 2], -nrm[:, 1]], -1)
     lump = (fbm3(V3 * 2.3, 4, 1.0) - 0.5) * 2 * RELIEF + (fbm3(V3 * 7.0, 3, 5.0) - 0.5) * 0.008
-    V3 = V3 + N3 * lump[:, None]
+    V3 = V3 + N3 * (lump - WEAR)[:, None]
     me.vertices.foreach_set('co', to_b(V3).ravel())
     me.update()
     nrm = np.zeros(len(me.vertices) * 3)
@@ -523,8 +555,101 @@ def brick_material(name='brick_snow'):
     bump = nt.nodes.new('ShaderNodeBump')
     bump.inputs['Strength'].default_value = 0.2
     nt.links.new(mix.outputs['Value'], bump.inputs['Height'])
-    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+
+    # bekas pahat: sel Voronoi memanjang = cekungan sekop, tepi selnya jadi rusuk tipis. Koordinat dari atribut chisel.
+    at = nt.nodes.new('ShaderNodeAttribute')
+    at.attribute_name = 'chisel'
+    warp = nt.nodes.new('ShaderNodeTexNoise')
+    warp.inputs['Scale'].default_value = 3.0
+    warp.inputs['Detail'].default_value = 2.0
+    bent = nt.nodes.new('ShaderNodeVectorMath')
+    bent.operation = 'MULTIPLY_ADD'
+    bent.inputs[1].default_value = (0.12, 0.12, 0.0)
+    stretch = nt.nodes.new('ShaderNodeVectorMath')
+    stretch.operation = 'MULTIPLY'
+    stretch.inputs[1].default_value = (2.9, 8.0, 0.0)
+    scoop = nt.nodes.new('ShaderNodeTexVoronoi')
+    scoop.voronoi_dimensions = '2D'
+    scoop.inputs['Scale'].default_value = 1.0
+    scoop.inputs['Randomness'].default_value = 0.85
+    nt.links.new(at.outputs['Vector'], warp.inputs['Vector'])
+    nt.links.new(warp.outputs['Color'], bent.inputs[0])
+    nt.links.new(at.outputs['Vector'], bent.inputs[2])
+    nt.links.new(bent.outputs['Vector'], stretch.inputs[0])
+    nt.links.new(stretch.outputs['Vector'], scoop.inputs['Vector'])
+    deep = nt.nodes.new('ShaderNodeMath')           # jarak kuadrat = dasar cekungan bulat, rusuk tajam
+    deep.operation = 'POWER'
+    deep.inputs[1].default_value = 2.0
+    nt.links.new(scoop.outputs['Distance'], deep.inputs[0])
+    cut = nt.nodes.new('ShaderNodeBump')
+    cut.inputs['Strength'].default_value = 1.0
+    cut.inputs['Distance'].default_value = CHISEL_DEPTH
+    nt.links.new(deep.outputs['Value'], cut.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], cut.inputs['Normal'])
+    nt.links.new(cut.outputs['Normal'], bsdf.inputs['Normal'])
+    # muka yang menghadap kamera kena cahaya langit rata, jadi cekungan juga diberi bayangan (rusuk terang, dasar redup)
+    tone = nt.nodes.new('ShaderNodeMapRange')
+    tone.inputs['From Min'].default_value = 0.0
+    tone.inputs['From Max'].default_value = 0.45
+    tone.inputs['To Min'].default_value = 1.0 - CHISEL_TONE
+    tone.inputs['To Max'].default_value = 1.0 + CHISEL_TONE * 0.5
+    nt.links.new(deep.outputs['Value'], tone.inputs['Value'])
+    tint = nt.nodes.new('ShaderNodeVectorMath')
+    tint.operation = 'SCALE'
+    tint.inputs[0].default_value = (0.86, 0.88, 0.93)
+    nt.links.new(tone.outputs['Result'], tint.inputs['Scale'])
+    nt.links.new(tint.outputs['Vector'], bsdf.inputs['Base Color'])
     return mat
+
+
+def denoise(img, albedo, path):
+    """OIDN lewat compositor: 5 sampel + ini lebih bersih dari 64 sampel, dan garis pahat tetap tajam (dipandu albedo).
+    Hasilnya WAJIB 16 bit seperti PNG bake: Blender membaca PNG 16 bit sebagai nilai linear dan PNG 8 bit sebagai sRGB,
+    kalau tercampur saat alpha disalin, terang bata ter-encode dua kali (0,46 jadi 0,69)."""
+    win = bpy.context.window
+    prev = win.scene if win else None
+    sc = bpy.data.scenes.new('igloo_denoise')
+    ng = bpy.data.node_groups.new('igloo_denoise', 'CompositorNodeTree')
+    ng.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    dn = ng.nodes.new('CompositorNodeDenoise')
+    for im, socket in ((img, 'Image'), (albedo, 'Albedo')):
+        n = ng.nodes.new('CompositorNodeImage')
+        n.image = im
+        ng.links.new(n.outputs['Image'], dn.inputs[socket])
+    ng.links.new(dn.outputs['Image'], ng.nodes.new('NodeGroupOutput').inputs[0])
+    sc.compositing_node_group = ng
+    cam = bpy.data.objects.new('igloo_denoise', bpy.data.cameras.new('igloo_denoise'))
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    sc.render.engine = 'BLENDER_WORKBENCH'
+    sc.render.resolution_x, sc.render.resolution_y = img.size[:]
+    sc.render.resolution_percentage = 100
+    sc.render.use_compositing = True
+    sc.view_settings.view_transform = 'Standard'
+    sc.render.image_settings.file_format = 'PNG'
+    sc.render.image_settings.color_mode = 'RGBA'
+    sc.render.image_settings.color_depth = '16'
+    sc.render.dither_intensity = 0.0
+    sc.render.filepath = path + '.dn.png'
+    bpy.ops.render.render(write_still=True, scene=sc.name)
+    if prev:
+        win.scene = prev
+    bpy.data.objects.remove(cam)
+    bpy.data.scenes.remove(sc)
+    bpy.data.node_groups.remove(ng)
+    # alpha (cakupan pulau UV) tetap dari bake asli, finalize membutuhkannya
+    n = img.size[0] * img.size[1] * 4
+    clean, raw = bpy.data.images.load(path + '.dn.png'), bpy.data.images.load(path)
+    a, b = np.empty(n, dtype=np.float32), np.empty(n, dtype=np.float32)
+    clean.pixels.foreach_get(a)
+    raw.pixels.foreach_get(b)
+    assert clean.is_float == raw.is_float, 'kedalaman bit hasil denoise beda dengan bake'
+    a[3::4] = b[3::4]
+    raw.pixels.foreach_set(a)
+    raw.save()
+    bpy.data.images.remove(clean)
+    bpy.data.images.remove(raw)
+    os.remove(path + '.dn.png')
 
 
 def bake_rgba(obj, path, size):
@@ -547,6 +672,11 @@ def bake_rgba(obj, path, size):
     img.filepath_raw = path
     img.file_format = 'PNG'
     img.save()
+    albedo = bpy.data.images.new('igloo_albedo', size, size, float_buffer=True)
+    node.image = albedo
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, margin=16, use_clear=True)
+    denoise(img, albedo, path)
+    bpy.data.images.remove(albedo)
     nt.nodes.remove(node)
     px = np.empty(size * size * 4, dtype=np.float32)
     img.pixels.foreach_get(px)

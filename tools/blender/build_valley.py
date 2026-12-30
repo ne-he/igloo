@@ -192,8 +192,19 @@ def mountain_height(x, z):
 
 # ---------- helper Blender ----------
 def reset_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    sc = bpy.context.scene
+    if bpy.app.background:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        sc = bpy.context.scene
+    else:
+        # Blender yang sedang dibuka (MCP): scene sendiri, scene pemilik laptop tidak disentuh
+        old = bpy.data.scenes.get('igloo_valley')
+        sc = bpy.data.scenes.new('igloo_valley_next')
+        bpy.context.window.scene = sc
+        if old:
+            for o in list(old.objects):
+                bpy.data.objects.remove(o)
+            bpy.data.scenes.remove(old)
+        sc.name = 'igloo_valley'
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
     sc.cycles.samples = SAMPLES

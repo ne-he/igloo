@@ -3,8 +3,7 @@
 Pakai (dari root projek):  python tools/blender/finalize_igloo.py
 - Gutter (piksel di luar pulau UV) diisi lavender bayangan #727B9C supaya mipmap tidak bocor jahitan gelap.
   Pulau diambil dari tools/blender/out/igloo_uv_rects.json (UV gaya Blender, v dari bawah).
-- Bake bata di-sample rendah (CPU dibagi), jadi noise dibersihkan blur gaussian bertopeng (hanya di dalam
-  pulau, sigma 0.8 px di 2048) sebelum gutter diisi.
+- Noise bake bata sudah dibersihkan OIDN di build_igloo.py, di sini tidak diblur lagi (garis pahat tetap tajam).
 - WebP kualitas 90 (bake warna saja). PNG master dipindah ke tools/blender/out/bakes/.
 - Draco lewat gltf-transform: posisi 14 bit, texcoord 12 bit, generic 12 bit (setara aset referensi).
 - Cetak rata-rata warna (sRGB 0..1) piksel yang tertutup pulau, dibanding bake tanah lembah.
@@ -96,7 +95,7 @@ def main():
     rects_path = os.path.join(RAW, 'igloo_uv_rects.json')
     rects = json.load(open(rects_path)) if os.path.exists(rects_path) else None
     for n in ['igloo_color', 'igloo_exploded_color']:
-        finalize_bake(n, rects, denoise=0.8)
+        finalize_bake(n, rects)
     finalize_bake('ground_color_igloo', None)
     ref = os.path.join(TEX, 'ground_color.webp')
     if os.path.exists(ref):
