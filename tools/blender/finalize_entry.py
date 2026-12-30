@@ -4,7 +4,7 @@ Pakai (dari root projek):  python tools/blender/finalize_entry.py [--rings]   (-
 - Bake warna (ring_a_color, ring_b_color 1024, floor_color 2048): sample rendah (CPU dibagi), jadi noise
   dibersihkan blur gaussian bertopeng (hanya di piksel yang ter-bake, sigma 0.7 px per 1024), lalu piksel di luar
   pulau + margin diisi rata-rata warna pulau supaya mipmap jauh tidak bocor hitam. WebP kualitas 90.
-- Masker glow cincin (ring_a_glow, ring_b_glow 256): data, jadi PNG grayscale lossless, gutter = 0.
+- Cahaya portal di batu (ring_*_light 1024): R = akar iradians, G = garis ukir, gutter = 0. WebP kualitas 88.
 - Draco lewat gltf-transform: posisi 14 bit, texcoord 12 bit, generic 12 bit (atribut _centr/_rand/_glow dst).
 - Cetak ukuran tiap aset dan total public/assets (batas keras 12 MB).
 PNG master tetap di tools/blender/out/bakes/ (tidak masuk public, tidak masuk git).
@@ -26,7 +26,7 @@ GEO = os.path.join(ASSETS, 'geometries')
 RAW = os.path.join(ROOT, 'tools', 'blender', 'out')
 BAKES = os.path.join(RAW, 'bakes')
 COLOR = ['ring_a_color', 'ring_b_color', 'floor_color']
-GLOW = ['ring_a_glow', 'ring_b_glow']
+LIGHT = ['ring_a', 'ring_b']
 GEOS = ['ring_a', 'ring_b', 'floor']
 
 
@@ -59,18 +59,21 @@ def finalize_color(name):
     return os.path.getsize(dst)
 
 
-def finalize_glow(name):
-    src = os.path.join(BAKES, f'{name}.png')
-    if not os.path.exists(src):
-        print('lewati (tidak ada):', src)
+def finalize_light(name):
+    """<ring>_light.webp: R = akar cahaya portal di batu (akar = gradasi gelapnya tidak bergaris), G = garis ukir."""
+    paths = [os.path.join(BAKES, f'{name}_{k}.png') for k in ('light', 'carve')]
+    if not all(os.path.exists(p) for p in paths):
+        print('lewati (tidak ada):', paths)
         return 0
-    im = np.asarray(Image.open(src).convert('RGBA'))
-    cov = im[..., 3] > 127
-    g = np.where(cov, im[..., 0], 0).astype(np.uint8)
-    dst = os.path.join(TEX, f'{name}.png')
-    Image.fromarray(g, 'L').save(dst, optimize=True)
-    print(f'{name}.png {g.shape[0]}px {os.path.getsize(dst) / 1024:.1f} KB  rata2 {g[cov].mean() / 255:.3f}, '
-          f'maks {g.max() / 255:.2f}')
+    li, ca = (np.asarray(Image.open(p).convert('RGBA')) for p in paths)
+    cov = li[..., 3] > 127
+    lum = (li[..., :3].astype(np.float32) @ np.array([0.3, 0.4, 0.3], np.float32))[..., None]
+    lum = masked_blur(lum, cov, 1.6)[..., 0] / 255.0
+    r = np.where(cov, np.sqrt(lum), 0)
+    g = np.where(cov, ca[..., 0] / 255.0, 0)
+    dst = os.path.join(TEX, f'{name}_light.webp')
+    Image.fromarray((np.stack([r, g, r], -1) * 255 + 0.5).astype(np.uint8)).save(dst, 'WEBP', quality=88, method=6)
+    print(f'{name}_light.webp {os.path.getsize(dst) / 1024:.1f} KB  cahaya rata2 {lum[cov].mean():.3f}, penuh {(lum[cov] > 0.98).mean() * 100:.0f}%')
     return os.path.getsize(dst)
 
 
@@ -97,8 +100,8 @@ def main():
     skip = {'floor', 'floor_color'} if '--rings' in sys.argv else set()
     for n in [c for c in COLOR if c not in skip]:
         total += finalize_color(n)
-    for n in GLOW:
-        total += finalize_glow(n)
+    for n in LIGHT:
+        total += finalize_light(n)
     cli = os.path.join(ROOT, 'node_modules', '@gltf-transform', 'cli', 'bin', 'cli.js')
     for n in [g for g in GEOS if g not in skip]:
         src = os.path.join(RAW, f'{n}.glb')

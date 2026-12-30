@@ -10,7 +10,7 @@ import {
   TIMELINE_DURATION, RING_Y, RING_HIDE, FORCEFIELD_Y, FORCEFIELD_WINDOWS, TUNNEL_HIDE,
   buildCameraTimeline, initialCameraState, ringProximity, windowShow, CameraFollow, CAMERA_SMOOTH,
 } from './timeline.js'
-import { createRings, createForcefields, createPlasma, createSmokeTrails, flipForGltf } from './Rings.js'
+import { createRings, createForcefields, createFunnels, createSmokeTrails, flipForGltf } from './Rings.js'
 import { createTunnel, createCeilingSmoke, createGroundSmoke } from './Smoke.js'
 import {
   createFloor, createHaloRing, createLightRoom, createTextCylinders, createRoomForcefield,
@@ -33,8 +33,8 @@ const _ringPos = new Vector3()
 /**
  * Scene 3: cincin portal + ruang link (M7a, statis tanpa partikel volume).
  * Kamera: timeline 9.2 s di-scrub progress (timeline.js), up (0,0,-1) diputar upRotation lalu dibaurkan ke +Y.
- * Portal: 3 cincin pecah (rotation.z = upRotation x 0.4) yang meledak keluar saat kamera dekat, forcefield,
- * plasma, asap trail, terowongan asap. Ruang: lantai bergalur, cincin halo, bola ruang, silinder teks,
+ * Portal: 3 cincin batu es (rotation.z = upRotation x 0.4) yang tersibak saat kamera menembus, pusaran cahaya,
+ * corong cahaya, asap trail, terowongan asap. Ruang: lantai bergalur, cincin halo, bola ruang, silinder teks,
  * forcefield silinder, partikel ambien, coretan salju. Grade: EntryPost (glitch lewat cincin + glare).
  * M7b: 150k partikel volume GPGPU (Particles.js) membentuk volume SDF link aktif, didorong fluid 128 (Fluid.js),
  * carousel link + kotak Visit MSDF (LinksUI.js, data src/content/links.js). Ganti link: noise tambahan 1 -> 0
@@ -70,13 +70,13 @@ export class EntryScene extends BaseScene {
     const g = engine.globals
     const srgb = (f) => loadTexture(f, 'srgb-noflip').then(flipForGltf)
     const linear = (f) => loadTexture(f, 'linear-noflip').then(flipForGltf)
-    const [ringA, ringB, floorGeo, mapA, mapB, glowA, glowB, floorMap, clouds, triangles, wind, blue, mask, atlas, info] =
+    const [ringA, ringB, floorGeo, mapA, mapB, lightA, lightB, detail, veins, floorMap, triangles, wind, blue, mask, atlas, info] =
       await Promise.all([
         loadGeometry('ring_a'), loadGeometry('ring_b'), loadGeometry('floor'),
         srgb('ring_a_color.webp'), srgb('ring_b_color.webp'),
-        linear('ring_a_glow.png'), linear('ring_b_glow.png'),
+        linear('ring_a_light.webp'), linear('ring_b_light.webp'),
+        loadTexture('ice_detail.webp', 'data-repeat'), loadTexture('ice_veins.webp', 'data-repeat'),
         srgb('floor_color.webp'),
-        loadTexture('clouds_noise.png', 'repeat'),
         loadTexture('triangles_tiling.png', 'repeat'),
         loadTexture('wind_noise.png', 'repeat'),
         loadTexture('blue_noise_128.png', 'data-repeat-nearest'),
@@ -93,15 +93,17 @@ export class EntryScene extends BaseScene {
     const { group: ringGroup, rings } = createRings(g, {
       geos: { ring_a: ringA, ring_b: ringB },
       maps: { ring_a: mapA, ring_b: mapB },
-      glows: { ring_a: glowA, ring_b: glowB },
+      lights: { ring_a: lightA, ring_b: lightB },
+      detail,
+      veins,
     })
     this.rings = rings
-    this.forcefields = createForcefields(g, { clouds, triangles })
-    this.plasma = createPlasma(g, { wind })
+    this.forcefields = createForcefields(g, { wind })
+    this.funnels = createFunnels(g, { wind })
     this.trails = createSmokeTrails(g, { wind })
     this.tunnel = createTunnel(g, { wind })
     this.snow = createSnowStreaks(g)
-    this.add(ringGroup, ...this.forcefields, ...this.plasma, ...this.trails, this.tunnel, this.snow)
+    this.add(ringGroup, ...this.forcefields, ...this.funnels, ...this.trails, this.tunnel, this.snow)
 
     // ---- ruang ----
     this.lightRoom = createLightRoom(g)
@@ -257,26 +259,31 @@ export class EntryScene extends BaseScene {
     this.rings.forEach((ring, i) => {
       const vis = pc < RING_HIDE[i]
       ring.visible = vis
-      this.plasma[i].visible = vis
+      this.funnels[i].visible = vis
       this.trails[i].visible = vis
       if (!vis) return
       ring.rotation.z = c.upRotation * 0.4
       _ringPos.set(0, RING_Y[i], 0)
       const near = 1 - smoothstep(0.3, 2.6, eye.distanceTo(_ringPos))
-      ring.material.uniforms.uNear.value = near
-      this.plasma[i].rotation.y = i * PI * 0.5 + c.upRotation * 0.5
-      this.plasma[i].material.uniforms.uShow.value = near * near
+      // cahaya portal: menyala redup dari jauh, penuh saat didekati. Satu angka untuk batu, pusaran, dan corong
+      const light = 0.5 + 0.6 * smoothstep(0.02, 0.55, near)
+      for (const m of [ring, this.forcefields[i], this.funnels[i]]) {
+        m.material.uniforms.uNear.value = near
+        m.material.uniforms.uLight.value = light
+      }
+      this.funnels[i].material.uniforms.uShow.value = 1 - smoothstep(2.4, 5.5, eye.distanceTo(_ringPos))
       this.trails[i].rotation.y = i * PI * 0.5 + c.upRotation * 0.5 + 0.7
     })
     // forcefield: jendela tampil asli, pudar saat kamera masih jauh dari poros (z), lubang membesar saat dekat
     const zFade = 1 - smoothstep(0.6, 1.4, Math.abs(eye.z))
     this.forcefields.forEach((ff, i) => {
       const [a, b] = FORCEFIELD_WINDOWS[i]
-      const show = windowShow(pc, a, b) * zFade
+      // di luar jendelanya pusaran cincin berikut tetap tampak redup lewat lubang cincin di depannya
+      const show = Math.max(windowShow(pc, a, b), 0.45 * windowShow(pc, 0, b)) * zFade
       ff.visible = show > 0.001
       ff.material.uniforms.uShow.value = show
       const d = Math.abs(eye.y - FORCEFIELD_Y[i])
-      ff.material.uniforms.uHole.value = 0.12 + (1 - smoothstep(0.2, 2.6, d)) * 0.95
+      ff.material.uniforms.uHole.value = 0.10 + (1 - smoothstep(0.1, 1.9, d)) * 0.80
     })
     this.tunnel.visible = pc < TUNNEL_HIDE
     this.tunnel.material.uniforms.uShow.value = 1 - smoothstep(TUNNEL_HIDE - 0.05, TUNNEL_HIDE, pc)

@@ -5,10 +5,10 @@ import { lerpFPS, smoothstep } from '../../engine/math.js'
 // detik timeline = progress * 9.2. Data murni + gsap, tanpa three, supaya gampang dicek.
 export const TIMELINE_DURATION = 9.2
 
-// Cincin di y -1.65 / -4.15 / -6.65, forcefield sedikit di atasnya (y -1.5 / -4 / -6.5).
+// Cincin di y -1.65 / -4.15 / -6.65. Pusaran cahaya di tengah tebal batunya (+0.05, dulu +0.15: melayang di depan batu).
 export const RING_Y = [-1.65, -4.15, -6.65]
-export const FORCEFIELD_Y = [-1.5, -4, -6.5]
-// Cincin (+ asap trail/plasma) tampil selama progress di bawah angka ini (data asli).
+export const FORCEFIELD_Y = [-1.6, -4.1, -6.6]
+// Cincin (+ asap trail/corong) tampil selama progress di bawah angka ini (data asli).
 export const RING_HIDE = [0.34, 0.43, 0.52]
 // Jendela tampil forcefield cincin (data asli).
 export const FORCEFIELD_WINDOWS = [[0.1, 0.34], [0.25, 0.43], [0.36, 0.52]]

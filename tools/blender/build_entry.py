@@ -195,100 +195,91 @@ def refine(bm, limit):
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
 
 
-def build_ring(name, chunks, seed):
-    """Cincin dari `chunks` bongkah es patah + serpihan lepas di sisi luar. Tiap bongkah = satu keping.
+GROOVE = dict(half=0.024, depth=0.024)  # alur di muka dalam: di sinilah cahaya portal duduk
 
-    Batas dua bongkah bertetangga = SATU bidang patahan miring yang sama, jadi keduanya terbaca pernah menyatu.
-    Sudut dan tepi luar digompalkan bidang acak. Muka dalam (r 0.27) tidak pernah maju: di situ kamera lewat.
+
+def build_ring(name, blocks, seed):
+    """Cincin dari `blocks` balok batu es lengkung + sedikit serpihan. Tiap balok = satu keping.
+
+    Versi 30 Des siang (bongkah patah acak) dibuang: siluet cincinnya hilang dan tidak terbaca portal. Sekarang siluet
+    dijaga: jari-jari dalam sama untuk semua balok, yang berbeda cuma panjang, tebal luar, dan tingginya, seperti batu
+    yang dipahat satu per satu. Muka dalam beralur (GROOVE) dan antar balok ada celah, dua-duanya jalan keluar cahaya.
     """
     r = np.random.default_rng(seed)
-    step = 2 * np.pi / chunks
-    cuts = np.sort(np.linspace(0, 2 * np.pi, chunks + 1)[:-1] + r.uniform(-0.24, 0.24, chunks) * step) + r.uniform(0, 6.28)
+    step = 2 * np.pi / blocks
+    cuts = np.linspace(0, 2 * np.pi, blocks + 1)[:-1] + r.uniform(-0.17, 0.17, blocks) * step
 
     def frame(a):
         return Vector((math.cos(a), math.sin(a), 0)), Vector((-math.sin(a), math.cos(a), 0))
 
-    seams = []
-    for a in cuts:
-        rad, tan = frame(a)
-        no = (tan + rad * r.uniform(-0.5, 0.5) + Vector((0, 0, r.uniform(-0.55, 0.55)))).normalized()
-        seams.append((rad * R_MID + Vector((0, 0, Z_MID)), no))
+    verts, tris, piece_id = [], [], []
 
-    verts, tris, piece_id, glow, frac = [], [], [], [], []
-
-    def commit(bm, pid, layer, inner=True):
-        refine(bm, 0.034)
+    def commit(bm, pid, limit=0.03):
+        refine(bm, limit)
         bm.normal_update()
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         bm.verts.index_update()
         base = len(verts)
-        C = np.array([v.co for v in bm.verts])
-        lump = (fbm3(C * 16.0, 3, seed * 0.1) - 0.5) * 0.020 + (fbm3(C * 55.0, 3, seed * 0.1 + 0.3) - 0.5) * 0.006
         for v in bm.verts:
-            n = v.normal
-            rad = Vector((v.co.x, v.co.y, 0)).normalized()
-            cut = max((f[layer] for f in v.link_faces), default=0)
-            all_cut = min((f[layer] for f in v.link_faces), default=0)
-            # relief: gumpalan di kulit, lebih halus di bidang patahan. Muka dalam tidak boleh maju ke lubang.
-            co = v.co + n * float(lump[v.index]) * (0.35 if all_cut else 1.0)
-            if co.xy.length < R_IN + 0.002 and inner:
-                co.xy = co.xy.normalized() * (R_IN + 0.002)
-            verts.append(tuple(co))
+            verts.append(tuple(v.co))
             piece_id.append(pid)
-            glow.append(max(float(smoothstep(0.0, 0.85, -n.dot(rad))) if inner else 0.0, 0.5 if cut == 2 else 0.0))
-            frac.append(1.0 if all_cut else 0.0)
         for f in bm.faces:
             tris.append([v.index + base for v in f.verts])
         bm.free()
 
-    for i in range(chunks):
-        a0, a1 = cuts[i], cuts[(i + 1) % chunks] + (2 * np.pi if i == chunks - 1 else 0)
+    for i in range(blocks):
+        a0, a1 = cuts[i], cuts[(i + 1) % blocks] + (2 * np.pi if i == blocks - 1 else 0)
         ac = (a0 + a1) / 2
-        hu = (a1 - a0) / 2 * R_MID + 0.05  # lebih panjang dari bongkahnya, ujungnya dipotong bidang patahan
-        P, N, q = rounded_box((hu, HV, HW), BEVEL * 0.6, (max(5, int(hu / 0.022)), 3, 3), 1)
+        hu = (a1 - a0) / 2 * R_MID - GAP * 1.5
+        grow, tall = r.uniform(-0.010, 0.014), r.uniform(-0.007, 0.008)
+        P, N, q = rounded_box((hu, HV, HW), 0.013, (max(10, int(hu / 0.011)), 10, 10), 2)
         P, N, q, _ = merge(P, N, q)
-        pos, _ = bend(P, N, ac)
+        u, v, w = P[:, 0].copy(), P[:, 1].copy(), P[:, 2].copy()
+        out = (v + HV) / (2 * HV)  # 0 di muka dalam, 1 di muka luar
+        # alur cahaya di muka dalam, ujungnya sedikit menyempit ke celah
+        g = smoothstep(GROOVE['half'] + 0.006, GROOVE['half'] - 0.006, np.abs(w)) * smoothstep(-HV + 0.004, -HV, v)
+        P[:, 1] = v + g * GROOVE['depth'] + out * grow
+        P[:, 2] = w * (1 + tall / HW * (0.3 + 0.7 * out))
+        pos, nrm = bend(P, N, ac)
+        # tepi aus: vertex di tikungan dua muka ditarik masuk tidak merata, muka rata cuma bergelombang tipis
+        edge = 1 - np.abs(N).max(1)
+        wear = np.clip(fbm3(pos * 19.0, 4, seed * 0.1) - 0.36, 0, 1) * 1.6
+        big = (fbm3(pos * 9.0, 3, seed * 0.1 + 0.5) - 0.45) * 0.016
+        fine = (fbm3(pos * 42.0, 3, seed * 0.1 + 0.3) - 0.45) * 0.006
+        # muka dalam (kamera lewat di lubangnya) tidak boleh maju
+        inner = smoothstep(0.25, 0.0, out)
+        d = (big + fine) * (1 - inner) - np.clip(edge * 2.6, 0, 1) * wear * 0.020 * (1 - 0.6 * inner)
+        pos = pos + nrm * d[:, None]
         bm = bmesh.new()
         layer = bm.faces.layers.int.new('cut')
         bv = [bm.verts.new(x) for x in pos]
         for row in q:
             bm.faces.new([bv[k] for k in row])
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-        c0, n0 = seams[i]
-        c1, n1 = seams[(i + 1) % chunks]
-        close_cut(bm, c0 + n0 * GAP, -n0, 2, layer)
-        close_cut(bm, c1 - n1 * GAP, n1, 2, layer)
-        # gompal: titik di rusuk luar / atas / bawah, bidangnya condong ke luar dari cincin
-        for k in range(r.integers(4, 7)):
-            a = r.uniform(a0, a1)
+        # gompal dangkal di rusuk luar saja: tanda batu, bukan mengubah siluet
+        for k in range(r.integers(2, 5)):
+            a = r.uniform(a0, a1) if k else r.choice([a0, a1])
             rad, tan = frame(a)
             up = r.choice([-1.0, 1.0])
-            no = (rad * r.uniform(0.35, 1.1) + Vector((0, 0, up * r.uniform(0.3, 1.0))) + tan * r.uniform(-0.8, 0.8)).normalized()
-            corner = rad * R_OUT + Vector((0, 0, Z_MID + up * HW))
-            close_cut(bm, corner - no * r.uniform(0.010, 0.036), no, 1, layer)
-        # satu gompal kecil di bibir dalam atas: lubang jadi tidak bulat sempurna, tapi hanya melebar
-        rad, tan = frame(r.uniform(a0, a1))
-        no = (-rad * 0.8 + Vector((0, 0, 1.0)) + tan * r.uniform(-0.5, 0.5)).normalized()
-        close_cut(bm, rad * R_IN + Vector((0, 0, Z_MID + HW)) - no * r.uniform(0.004, 0.02), no, 1, layer)
-        commit(bm, i, layer)
+            no = (rad * r.uniform(0.5, 1.1) + Vector((0, 0, up * r.uniform(0.5, 1.0))) + tan * r.uniform(-0.28, 0.28)).normalized()
+            corner = rad * (R_OUT + grow) + Vector((0, 0, Z_MID + up * (HW + tall)))
+            close_cut(bm, corner - no * r.uniform(0.010, 0.019), no, 1, layer)
+        commit(bm, i)
 
-    # serpihan lepas: melayang di sisi luar dekat patahan, tidak pernah di dalam lubang
-    pid = chunks
-    for a in cuts:
+    # serpihan: sedikit, kecil, di luar celah
+    pid = blocks
+    for a in cuts[::2]:
         for _ in range(r.integers(1, 3)):
-            rad, tan = frame(a + r.uniform(-0.13, 0.13))
-            size = r.uniform(0.012, 0.030)
-            c = rad * r.uniform(R_OUT + 0.03, R_OUT + 0.10) + Vector((0, 0, Z_MID + r.uniform(-0.07, 0.07)))
+            rad, tan = frame(a + r.uniform(-0.16, 0.16))
+            size = r.uniform(0.007, 0.017)
+            c = rad * r.uniform(R_OUT + 0.035, R_OUT + 0.10) + Vector((0, 0, Z_MID + r.uniform(-0.07, 0.07)))
             bm = bmesh.new()
-            layer = bm.faces.layers.int.new('cut')
             for _ in range(9):
                 d = Vector(r.normal(size=3)).normalized()
-                bm.verts.new(c + Vector((d.x * size, d.y * size * 0.75, d.z * size * 1.3)))
-            res = bmesh.ops.convex_hull(bm, input=bm.verts[:])
+                bm.verts.new(c + Vector((d.x * size, d.y * size * 0.8, d.z * size * 1.2)))
+            bmesh.ops.convex_hull(bm, input=bm.verts[:])
             bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-            for f in bm.faces:
-                f[layer] = 1
-            commit(bm, pid, layer, inner=False)
+            commit(bm, pid)
             pid += 1
 
     V, PID = np.array(verts), np.array(piece_id)
@@ -307,10 +298,8 @@ def build_ring(name, chunks, seed):
 
     attr('_centr', 'FLOAT_VECTOR', centr[PID], 'vector')
     attr('_rand', 'FLOAT_VECTOR', rnd[PID], 'vector')
-    attr('glowsrc', 'FLOAT', np.clip(np.array(glow) * (0.55 + 0.9 * fbm3(V * 9.0, 3, seed * 0.3 + 7)), 0, 1), 'value')
-    attr('fracture', 'FLOAT', frac, 'value')
     rr = np.hypot(V[:, 0], V[:, 1])
-    print(f'[{name}] {len(V)} vertex, {len(tris)} tris, {chunks} bongkah + {pid - chunks} serpihan, r dalam {rr.min():.3f}, '
+    print(f'[{name}] {len(V)} vertex, {len(tris)} tris, {blocks} balok + {pid - blocks} serpihan, r dalam {rr.min():.3f}, '
           f'bbox {np.round(V.min(0), 3)} .. {np.round(V.max(0), 3)}', flush=True)
     return obj
 
@@ -597,47 +586,59 @@ def stone_material(name, albedo, rough, bump_scale, bump_strength, marks=None, t
     return mat
 
 
-def ice_material(name):
-    """Es patah: kulit luar berembun (terang), bidang patahan biru jernih, urat retak putih dari Voronoi 3D."""
-    mat = stone_material(name, (0.70, 0.75, 0.84), 0.6, 24.0, 0.5, tint_amount=0.35)
+def nmath(nt, op, a, b=None, c=None):
+    n = nt.nodes.new('ShaderNodeMath')
+    n.operation = op
+    for sock, v in zip(n.inputs, (a, b, c)):
+        if v is None:
+            continue
+        if isinstance(v, (int, float)):
+            sock.default_value = v
+        else:
+            nt.links.new(v, sock)
+    return n.outputs['Value']
+
+
+CARVE = dict(r=0.338, half=0.0030, tick0=0.349, tick1=0.361, ticks=60)  # garis ukir di muka depan dan belakang
+
+
+def carve_mask(nt):
+    """Garis lingkar tipis + tanda pendek berjarak 6 derajat (tiap kelima lebih panjang), cuma di muka depan / belakang."""
+    coord = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(coord.outputs['Object'], sep.inputs['Vector'])
+    x, y = sep.outputs['X'], sep.outputs['Y']
+    rad = nmath(nt, 'SQRT', nmath(nt, 'ADD', nmath(nt, 'MULTIPLY', x, x), nmath(nt, 'MULTIPLY', y, y)))
+    line = nmath(nt, 'LESS_THAN', nmath(nt, 'ABSOLUTE', nmath(nt, 'SUBTRACT', rad, CARVE['r'])), CARVE['half'])
+    turn = nmath(nt, 'MULTIPLY', nmath(nt, 'ARCTAN2', y, x), CARVE['ticks'] / (2 * math.pi))
+    off = nmath(nt, 'ABSOLUTE', nmath(nt, 'SUBTRACT', turn, nmath(nt, 'ROUND', turn)))
+    thin = nmath(nt, 'LESS_THAN', off, 0.055)
+    five = nmath(nt, 'DIVIDE', nmath(nt, 'ROUND', turn), 5.0)
+    major = nmath(nt, 'LESS_THAN', nmath(nt, 'ABSOLUTE', nmath(nt, 'SUBTRACT', five, nmath(nt, 'ROUND', five))), 0.05)
+    end = nmath(nt, 'ADD', CARVE['tick1'], nmath(nt, 'MULTIPLY', major, 0.014))
+    tick = nmath(nt, 'MULTIPLY', thin, nmath(nt, 'MULTIPLY', nmath(nt, 'GREATER_THAN', rad, CARVE['tick0']), nmath(nt, 'LESS_THAN', rad, end)))
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    ns = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(geo.outputs['True Normal'], ns.inputs['Vector'])
+    face = nmath(nt, 'GREATER_THAN', nmath(nt, 'ABSOLUTE', ns.outputs['Z']), 0.72)
+    return nmath(nt, 'MULTIPLY', nmath(nt, 'MAXIMUM', line, tick), face)
+
+
+def ring_material(name):
+    """Batu salju yang sama nadanya dengan bata igloo, garis ukirnya gelap (cahayanya ditambah di runtime)."""
+    mat = stone_material(name, (0.72, 0.76, 0.84), 0.75, 26.0, 0.55, tint_amount=0.35)
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
-    frost = bsdf.inputs['Base Color'].links[0].from_socket
-    at = nt.nodes.new('ShaderNodeAttribute')
-    at.attribute_name = 'fracture'
-    _, f_fac, f_a, f_b, f_out = mix_rgb(nt, 'MIX')
-    nt.links.new(at.outputs['Fac'], f_fac)
-    nt.links.new(frost, f_a)
-    f_b.default_value = (0.40, 0.54, 0.74, 1)
-    vor = nt.nodes.new('ShaderNodeTexVoronoi')
-    vor.feature = 'DISTANCE_TO_EDGE'
-    vor.inputs['Scale'].default_value = 8.5
-    coord = next(n for n in nt.nodes if n.type == 'TEX_COORD')
-    # koordinatnya dibelokkan noise supaya urat retak tidak lurus seperti mozaik
-    warp = nt.nodes.new('ShaderNodeTexNoise')
-    warp.inputs['Scale'].default_value = 9.0
-    bend_v = nt.nodes.new('ShaderNodeVectorMath')
-    bend_v.operation = 'MULTIPLY_ADD'
-    bend_v.inputs[1].default_value = (0.09, 0.09, 0.09)
-    nt.links.new(coord.outputs['Object'], warp.inputs['Vector'])
-    nt.links.new(warp.outputs['Color'], bend_v.inputs[0])
-    nt.links.new(coord.outputs['Object'], bend_v.inputs[2])
-    nt.links.new(bend_v.outputs['Vector'], vor.inputs['Vector'])
-    line = nt.nodes.new('ShaderNodeMapRange')
-    line.inputs['From Min'].default_value = 0.0
-    line.inputs['From Max'].default_value = 0.022
-    line.inputs['To Min'].default_value = 0.5
-    line.inputs['To Max'].default_value = 0.0
-    nt.links.new(vor.outputs['Distance'], line.inputs['Value'])
-    _, l_fac, l_a, l_b, l_out = mix_rgb(nt, 'MIX')
-    nt.links.new(line.outputs['Result'], l_fac)
-    nt.links.new(f_out, l_a)
-    l_b.default_value = (0.90, 0.95, 1.0, 1)
-    nt.links.new(l_out, bsdf.inputs['Base Color'])
+    base = bsdf.inputs['Base Color'].links[0].from_socket
+    _, fac, a, b, out = mix_rgb(nt, 'MIX')
+    nt.links.new(carve_mask(nt), fac)
+    nt.links.new(base, a)
+    b.default_value = (0.20, 0.23, 0.30, 1)
+    nt.links.new(out, bsdf.inputs['Base Color'])
     return mat
 
 
-def glow_material(name, attr_name):
+def mask_material(name):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -645,13 +646,27 @@ def glow_material(name, attr_name):
         if n.type != 'OUTPUT_MATERIAL':
             nt.nodes.remove(n)
     out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
-    at = nt.nodes.new('ShaderNodeAttribute')
-    at.attribute_name = attr_name
     em = nt.nodes.new('ShaderNodeEmission')
-    em.inputs['Strength'].default_value = 1.0
-    nt.links.new(at.outputs['Fac'], em.inputs['Color'])
+    nt.links.new(carve_mask(nt), em.inputs['Color'])
     nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
     return mat
+
+
+def add_torus_light(R, z, minor, strength):
+    """Cincin cahaya (mesh emisi). Dipakai membake jatuhnya cahaya portal ke batu."""
+    bpy.ops.mesh.primitive_torus_add(major_radius=R, minor_radius=minor, major_segments=96, minor_segments=8, location=(0, 0, z))
+    o = bpy.context.object
+    mat = bpy.data.materials.new('portal_light')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    for n in list(nt.nodes):
+        if n.type != 'OUTPUT_MATERIAL':
+            nt.nodes.remove(n)
+    em = nt.nodes.new('ShaderNodeEmission')
+    em.inputs['Strength'].default_value = strength
+    nt.links.new(em.outputs['Emission'], next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL').inputs['Surface'])
+    o.data.materials.append(mat)
+    return o
 
 
 def smart_uv(obj, angle_deg, margin):
@@ -726,34 +741,37 @@ def render_preview(path, loc, look, lens_deg=40):
 
 
 def run_rings():
-    reset_scene()
-    # langit lavender dingin + matahari tinggi lembut: muka atas terang, sisi dan celah gelap
-    set_world((0.62, 0.66, 0.80), 0.45)
-    add_sun(52, 25, 2.4, 14)
-    stone = ice_material('ring_ice')
-    glow = glow_material('ring_glow', 'glowsrc')
-    objs = []
-    for name, chunks, seed in (('ring_a', 9, 11), ('ring_b', 11, 23)):
-        obj = build_ring(name, chunks, seed)
+    """Per cincin: _color = cahaya ruang (langit + matahari), _light = cahaya portal saja (R) dan garis ukir (G)."""
+    for name, blocks, seed in (('ring_a', 8, 11), ('ring_b', 9, 23)):
+        reset_scene()
+        set_world((0.62, 0.66, 0.80), 0.45)
+        sun = add_sun(52, 25, 2.4, 14)
+        obj = build_ring(name, blocks, seed)
         smart_uv(obj, 50, 0.005)
-        obj.data.materials.append(stone)
-        objs.append(obj)
-    # pisahkan kedua cincin supaya tidak saling membayangi saat bake
-    objs[1].location.x = 3.0
-    if PREVIEW:
-        render_preview(os.path.join(OUT, 'entry_rings_preview.png'), (1.5, -2.2, 2.4), (1.5, 0, 0), 38)
-    for obj in objs:
+        obj.data.materials.append(ring_material('ring_stone'))
+        if PREVIEW:
+            render_preview(os.path.join(OUT, f'entry_{name}_preview.png'), (0.35, -0.75, 1.25), (0, 0, 0.03), 38)
+        lights = []
         if not NO_BAKE:
-            bake_to(obj, os.path.join(BAKES, f'{obj.name}_color.png'), RING_TEX, 'DIFFUSE')
-            obj.data.materials[0] = glow
-            bake_to(obj, os.path.join(BAKES, f'{obj.name}_glow.png'), GLOW_TEX, 'EMIT', non_color=True)
+            bake_to(obj, os.path.join(BAKES, f'{name}_color.png'), RING_TEX, 'DIFFUSE')
+        # lampu portal: satu di alur dalam, dua lagi sedikit di depan dan di belakang bibir supaya cahayanya menyapu
+        # rendah di atas muka batu dan bocor lewat celah
+        lights = [add_torus_light(0.281, Z_MID, 0.006, 11.0), add_torus_light(0.255, Z_MID + HW + 0.030, 0.008, 7.0),
+                  add_torus_light(0.255, Z_MID - HW - 0.030, 0.008, 7.0)]
+        set_world((0, 0, 0), 0.0)
+        sun.hide_render = True
+        if PREVIEW:
+            render_preview(os.path.join(OUT, f'entry_{name}_light_preview.png'), (0.35, -0.75, 1.25), (0, 0, 0.03), 38)
+        if not NO_BAKE:
+            bake_to(obj, os.path.join(BAKES, f'{name}_light.png'), RING_TEX, 'DIFFUSE', non_color=True, filt=('DIRECT', 'INDIRECT'))
+            stone = obj.data.materials[0]
+            obj.data.materials[0] = mask_material('ring_carve')
+            bake_to(obj, os.path.join(BAKES, f'{name}_carve.png'), RING_TEX, 'EMIT', non_color=True)
             obj.data.materials[0] = stone
         # kembalikan ke koordinat three lokal (lihat docstring), lalu ekspor
-        obj.location.x = 0
         obj.data.transform(Matrix.Rotation(math.radians(90), 4, 'X'))
         obj.data.update()
-        export_glb(obj, os.path.join(OUT, f'{obj.name}.glb'))
-        obj.data.transform(Matrix.Rotation(math.radians(-90), 4, 'X'))
+        export_glb(obj, os.path.join(OUT, f'{name}.glb'))
 
 
 def run_floor():
