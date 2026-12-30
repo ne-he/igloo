@@ -1,6 +1,8 @@
 """Finalisasi aset kristal setelah build_crystals.py: bake PNG master -> WebP, glb mentah -> glb Draco.
 
-Pakai (dari root projek):  python tools/blender/finalize_crystals.py
+Pakai (dari root projek):  python tools/blender/finalize_crystals.py [--inner] [--geo]
+  --inner = cuma bake objek dalam + semua glb, --geo = cuma glb. JANGAN jalankan tanpa opsi kalau normal kristal di
+  public sudah diperkecil ke 1536 (tools/textures/shrink_normals.py): mode penuh menimpanya dengan master 2048.
 - PNG master tetap di tools/blender/out/bakes/ (tidak masuk public, tidak masuk git).
 - Bake warna objek dalam: WebP 90. Normal dan roughness kristal juga WebP (lossy) karena isinya grain
   kristalin yang tidak bisa dikompres lossless dengan wajar. Normal 2048 di kualitas 80 (sekitar 0.7 MB per peta,
@@ -9,6 +11,7 @@ Pakai (dari root projek):  python tools/blender/finalize_crystals.py
 """
 import os
 import subprocess
+import sys
 
 from PIL import Image
 
@@ -27,7 +30,10 @@ GEO_NAMES = [f'crystal{n}' for n in (1, 2, 3)] + [f'inner{n}' for n in (1, 2, 3)
 def main():
     os.makedirs(GEO, exist_ok=True)
     total = 0
+    geo_only, inner_only = '--geo' in sys.argv, '--inner' in sys.argv
     for name, q in JOBS:
+        if geo_only or (inner_only and not name.startswith('inner')):
+            continue
         src = os.path.join(BAKES, f'{name}.png')
         if not os.path.exists(src):
             print('lewati (tidak ada):', src)

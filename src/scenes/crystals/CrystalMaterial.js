@@ -67,6 +67,7 @@ export function makeIceUniforms({ flat, blueNoise, triangles, resolution }) {
     uIceMilk: { value: 0 },
     uIceJitter: { value: 1 },
     uIceLodBias: { value: 0 },
+    uIceSpread: { value: 2 }, // sebaran tebal antar sampel (asli igloo 2): makin besar objek dalam makin luber
     tTriangles: { value: triangles },
     uColorFrost: { value: new Color('#83a1c5') },
     uFrostTri: { value: 0.5 },
@@ -105,6 +106,8 @@ uniform vec3 uIceMilkColor;
 uniform float uIceMilk;
 uniform float uIceJitter;
 uniform float uIceLodBias;
+uniform float uIceSpread;
+uniform float uIceCalm;
 uniform sampler2D tMouseFrost;
 uniform sampler2D tTriangles;
 uniform vec3 uColorFrost;
@@ -188,16 +191,18 @@ const ICE_FRAGMENT = /* glsl */ `
   // normal di-jitter roughness^2 * 2 * blue noise (frosty) + frost * 0.025
   iceN = normalize(iceN + uIceJitter * iceRough * iceRough * 2.0 * normalize(iceBn2 * 2.0 - 1.0) + iceFrost * 0.025);
   float iceLod = log2(uTransmissionSize.x) * iceRough * clamp(2.0 * material.ior - 2.0, 0.0, 1.0) + uIceLodBias * iceRough;
+  // arah bias pass B ditarik ke arah kamera: facet tetap terbaca lewat kilap dan serapan, isi es tidak terpecah
+  vec3 iceNr = uIceBack > 0.5 ? iceN : normalize(mix(iceN, iceV, uIceCalm));
   vec3 iceAcc = vec3(0.0);
   for (int i = 0; i < ICE_SAMPLES; i++) {
     float fi = float(i);
     float kt = (fi + iceBn.g) / float(ICE_SAMPLES);
     float kg = (fi + iceBn.r) / float(ICE_SAMPLES);
     float kb = (fi + iceBn.b) / float(ICE_SAMPLES);
-    float th = uThickness + 2.0 * pow(iceRough, 0.33) * kt;
-    iceAcc.r += textureLod(tTransmission, iceProject(iceN, iceV, th, material.ior), iceLod).r;
-    iceAcc.g += textureLod(tTransmission, iceProject(iceN, iceV, th, material.ior * (1.0 + uChromaticAberration * kg)), iceLod).g;
-    iceAcc.b += textureLod(tTransmission, iceProject(iceN, iceV, th, material.ior * (1.0 + 2.0 * uChromaticAberration * kb)), iceLod).b;
+    float th = uThickness + uIceSpread * pow(iceRough, 0.33) * kt;
+    iceAcc.r += textureLod(tTransmission, iceProject(iceNr, iceV, th, material.ior), iceLod).r;
+    iceAcc.g += textureLod(tTransmission, iceProject(iceNr, iceV, th, material.ior * (1.0 + uChromaticAberration * kg)), iceLod).g;
+    iceAcc.b += textureLod(tTransmission, iceProject(iceNr, iceV, th, material.ior * (1.0 + 2.0 * uChromaticAberration * kb)), iceLod).b;
   }
   vec3 iceTransmitted = clamp(iceAcc / float(ICE_SAMPLES), 0.0, 1.0);
   // es buram menghamburkan cahaya: makin kasar makin condong ke warna susu (frost = jendela jernih)
@@ -247,7 +252,7 @@ export function patchInnerDepth(material) {
 }
 
 export class CrystalMaterial extends MeshPhysicalMaterial {
-  constructor({ normalMap, roughnessMap, envMap, ice, frost, samples = 3 }) {
+  constructor({ normalMap, roughnessMap, envMap, ice, frost, samples = 3, calm = 0 }) {
     super({
       color: new Color('#e0e8ef'),
       metalness: 0,
@@ -269,8 +274,8 @@ export class CrystalMaterial extends MeshPhysicalMaterial {
     this.envMapRotation.set(0, Math.PI, 0)
     this.isCrystalMaterial = true
     this.ice = ice
-    // uniform per kristal: tekstur hasil sim frost kristal ini + kilau hover / ajakan (0..1)
-    this.frost = { tMouseFrost: { value: frost || emptyFrostTexture() }, uIceGlow: { value: 0 } }
+    // uniform per kristal: tekstur hasil sim frost kristal ini, kilau hover / ajakan (0..1), ketenangan bias (0..1)
+    this.frost = { tMouseFrost: { value: frost || emptyFrostTexture() }, uIceGlow: { value: 0 }, uIceCalm: { value: calm } }
     this.samples = samples
     this.defines = { ...this.defines, ICE_SAMPLES: samples }
   }

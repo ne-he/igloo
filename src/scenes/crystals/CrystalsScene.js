@@ -12,6 +12,7 @@ import { CRYSTAL_COUNT, crystalCenter } from '../sections.js'
 import { CrystalMaterial, makeFlatTexture, makeIceUniforms, setFlatColor, patchInnerDepth } from './CrystalMaterial.js'
 import { createBackground, createBlurryText, createShapes, createSmoke } from './Background.js'
 import { MouseFrost } from './MouseFrost.js'
+import { createInclusions } from './Inclusions.js'
 import { CrystalLabels } from './Labels.js'
 import { RippleRing } from './LabelParts.js'
 import { NudgeScheduler, nudgeEnvelope, pointInRect } from './nudge.js'
@@ -19,6 +20,10 @@ import { Plexus, PLEXUS } from './Plexus.js'
 import { MsdfFont } from '../../text/MsdfFont.js'
 import { bus } from '../../engine/Bus.js'
 import content from '../../content/content.js'
+
+// Ketenangan bias per kristal (0 = facet membiaskan penuh, 1 = isi terlihat lurus). About paling tenang karena muka
+// depannya retak tepat di tengah logo NW. Kompas dan layar sudah terbaca lewat facet yang lebih lebar.
+const ICE_CALM = [0.8, 0.2, 0.35]
 
 const VERTICAL_OFFSET = -5.75 // jarak antar kristal (blueprint 5.3)
 
@@ -29,6 +34,8 @@ export const REFRACTION = 'custom'
 // Grade sendiri: S-curve ringan + geser dingin (bukan LUT igloo). Live: __igloo.engine.scenes[1].setGrade({...})
 // Tuning tampilan es M5b (pucat seperti susu, rim terang, grain halus). Live: __igloo.engine.scenes[1].setLook({...})
 //   flatA = warna datar yang dibiaskan dinding belakang di pass A, tintA/tintB = pengali cahaya terbias per pass,
+//   thickness/spread/chroma = jauh sinar dibiaskan, sebaran antar sampel, dan pelangi. Asli igloo 2 / 2 / 0.1 untuk
+//   kristal bermuka datar, muka kristal kita penuh patahan jadi isinya luber dan logo NW tidak terbaca,
 //   milk = campuran ke warna susu sebanding roughness, jitter/lodBias = kekuatan grain dan buram mip.
 // Keterbacaan (Okt 2026): absorb/density/deep = serapan Beer-Lambert sebanding tebal es asli (warna es dalam),
 //   edge/backShade = gelap facet miring di dinding depan / belakang, clearcoat/coatRough = kilap tajam per facet.
@@ -36,8 +43,8 @@ export const REFRACTION = 'custom'
 //   pangkat glowRim kali glowGain + angkat rata glowLift, warna glowColor. hoverGlow / nudgeGlow = kuat kilau
 //   saat hover penuh / di puncak ajakan.
 export const ICE_LOOK = {
-  flatA: '#A6ABB7', tintA: [1, 1, 1], tintB: [0.88, 0.9, 0.93], milk: 0.08, jitter: 0.5, lodBias: 2, envIntensity: 0.6,
-  absorb: [0.5, 0.3, 0.16], density: 1.6, deep: '#2e3a4e', thickMax: 2.5, edge: 0.7, backShade: 0.6,
+  flatA: '#A6ABB7', tintA: [1, 1, 1], tintB: [0.88, 0.9, 0.93], milk: 0.04, jitter: 0.26, lodBias: 0.6, thickness: 0.35, spread: 0.16, chroma: 0.2, envIntensity: 0.6,
+  absorb: [0.5, 0.3, 0.16], density: 1.15, deep: '#2e3a4e', thickMax: 2.5, edge: 0.7, backShade: 0.6,
   clearcoat: 0.6, coatRough: 0.06,
   glowColor: '#dfeaff', glowRim: 3, glowGain: 0.75, glowLift: 0.05, hoverGlow: 1, nudgeGlow: 0.8,
 }
@@ -151,7 +158,7 @@ export class CrystalsScene extends BaseScene {
       const group = new Group()
       group.position.y = (1 + t) * VERTICAL_OFFSET
       const material = REFRACTION === 'custom'
-        ? new CrystalMaterial({ normalMap: normals[t], roughnessMap: roughs[t], envMap: env, ice: this.ice })
+        ? new CrystalMaterial({ normalMap: normals[t], roughnessMap: roughs[t], envMap: env, ice: this.ice, calm: ICE_CALM[t] })
         : new MeshPhysicalMaterial({
           color: new Color('#e0e8ef'), roughness: 0.65, roughnessMap: roughs[t], normalMap: normals[t],
           normalScale: new Vector2(1, -1), envMap: env, envMapIntensity: 0.91, transmission: 1, ior: 1.18, thickness: 2,
@@ -176,9 +183,9 @@ export class CrystalsScene extends BaseScene {
       const labels = new CrystalLabels(font, project, geo.boundingBox, t + 1, content.ui.crystal)
       const ripple = new RippleRing()
       const plexus = new Plexus(geo.boundingSphere.radius, t + 1)
-      // objek dalam: bake plester terang, digambar terakhir dengan depth dibersihkan dulu, jadi selalu tampil
-      // di dalam kristalnya walau dinding rongga (normal menghadap ke dalam) ikut dirender BackSide di pass A
-      const innerMat = new MeshBasicMaterial({ map: innerMaps[t], color: new Color(0.78, 0.79, 0.82) })
+      // objek dalam: bake plester dengan sisi terang dan gelap tegas, digambar dengan depth dibersihkan dulu, jadi
+      // selalu tampil di depan dinding belakang kristal di pass A
+      const innerMat = new MeshBasicMaterial({ map: innerMaps[t], color: new Color(1.0, 1.01, 1.04) })
       if (REFRACTION === 'custom') patchInnerDepth(innerMat)
       const inner = new Mesh(innerGeos[t], innerMat)
       inner.name = `inner${t + 1}`
@@ -190,13 +197,18 @@ export class CrystalsScene extends BaseScene {
         }
       }
       mesh.add(inner)
+      // retakan dalam + gelembung (Inclusions.js), hanya pass A seperti objek dalam
+      const bb = geo.boundingBox
+      const inclusions = createInclusions(g, [0, 1, 2].map((a) => (bb.max.getComponent(a) - bb.min.getComponent(a)) / 2), t + 1)
+      bb.getCenter(inclusions.position)
+      mesh.add(inclusions)
       const smoke = createSmoke(g, { wind })
       smoke.position.set(0, -0.35, -0.9)
       smoke.material.uniforms.uSeed.value = t * 0.37
       group.add(mesh, smoke, plexus)
       const sign = () => (Math.random() < 0.5 ? -1 : 1)
       this.crystals.push({
-        group, mesh, inner, smoke, material, frost, labels, plexus, ripple, labelsOn: false, plexusOn: false,
+        group, mesh, inner, inclusions, smoke, material, frost, labels, plexus, ripple, labelsOn: false, plexusOn: false,
         center: crystalCenter(t),
         spin: [11 * sign(), 14 * sign(), 6 * sign()],
         rand: 1.3 + t * 2.7, // fase goyang tetap (screenshot deterministik)
@@ -320,6 +332,7 @@ export class CrystalsScene extends BaseScene {
       }
       c.mesh.visible = a || !this.debug.hideCrystals
       c.inner.visible = a
+      c.inclusions.visible = a
       c.smoke.visible = !a
     }
   }
@@ -349,6 +362,9 @@ export class CrystalsScene extends BaseScene {
     this.ice.uIceMilk.value = l.milk
     this.ice.uIceJitter.value = l.jitter
     this.ice.uIceLodBias.value = l.lodBias
+    this.ice.uIceSpread.value = l.spread
+    this.ice.uThickness.value = l.thickness
+    this.ice.uChromaticAberration.value = l.chroma
     this.ice.uIceAbsorb.value.fromArray(l.absorb)
     this.ice.uIceDensity.value = l.density
     this.ice.uIceDeepColor.value.set(l.deep)

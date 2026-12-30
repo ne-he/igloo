@@ -20,7 +20,7 @@ export function createBackground(globals, { perlin, dot, blue }, shared) {
       uProgress: shared.uProgress,
       uColorLight: { value: new Color('#c9d0df') },
       uColorDark: { value: new Color('#545b6b') },
-      uDark: { value: 0.5 },
+      uDark: { value: 0.74 }, // 0.5 sampai 28 Des 2026: latar hampir putih, es dan teks putih kehilangan kontras
       uDot: { value: 0.55 },
     },
     vertexShader: /* glsl */ `
@@ -49,7 +49,7 @@ export function createBackground(globals, { perlin, dot, blue }, shared) {
         // dua lookup bergerak berlawanan, ikut scroll di y
         float p1 = texture2D(tPerlin, uv + vec2(t, -0.65 * uProgress)).r;
         float p2 = texture2D(tPerlin, uv * 1.37 + vec2(-t, 0.65 * uProgress) + 0.31).r;
-        float f = smoothstep(0.15, 0.85, p1 * p2 * 2.0);
+        float f = smoothstep(0.05, 0.72, p1 * p2 * 2.0);
         vec3 col = mix(uColorLight, uColorDark, f * uDark);
         // grid titik: tile 45x, tiap titik punya fase hash sendiri, berkelip segitiga periode 10 s
         vec2 cell = uv * 45.0 + vec2(0.0, -uProgress * 10.0);

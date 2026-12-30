@@ -52,7 +52,7 @@ VOXEL_HI = 0.03 if QUICK else 0.012
 NORMAL_RES = 512 if QUICK else 2048
 ROUGH_RES = 256 if QUICK else 1024
 INNER_RES = 256 if QUICK else 1024
-INNER_SAMPLES = 12 if QUICK else 48
+INNER_SAMPLES = 12 if QUICK else 28
 
 
 # ---------- noise numpy (deterministik) ----------
@@ -724,31 +724,29 @@ def _join(objs):
 
 
 def inner_monogram():
-    """ABOUT: monogram NW tebal, menghadap kamera (Blender -Y), sedikit miring."""
-    font = None
-    for f in ('C:/Windows/Fonts/bahnschrift.ttf', 'C:/Windows/Fonts/arialbd.ttf'):
-        if os.path.exists(f):
-            font = bpy.data.fonts.load(f)
-            break
-    cu = bpy.data.curves.new('nw', 'FONT')
-    cu.body = 'N\nW'  # bertumpuk: rongga crystal1 tinggi dan sempit
-    cu.space_line = 0.82
-    if font:
-        cu.font = font
-    cu.size = 0.62
-    cu.extrude = 0.075
-    cu.bevel_depth = 0.022
-    cu.bevel_resolution = 3
-    cu.align_x = 'CENTER'
-    cu.align_y = 'CENTER'
-    cu.space_character = 0.92
-    o = bpy.data.objects.new('nw', cu)
-    link(o)
-    activate(o)
-    bpy.ops.object.convert(target='MESH')
-    o = bpy.context.active_object
-    o.rotation_euler = (math.pi / 2 + 0.08, 0.0, -0.22)
-    return _remesh_smooth(o, 0.008, 0.5, 4)
+    """ABOUT: logo NW tersambung, sama dengan partikel ruang kontak (NW di tools/volumes/build_volumes.py)."""
+    cap, S, D, Di, apex = 0.64, 0.080, 0.084, 0.074, 0.76
+    xs = (0.0, 0.21, 0.43, 0.55, 0.67, 0.86)
+    H, half = cap / 2, 0.085
+    a, b, f1, m, f2, e = (x - (xs[0] + xs[-1]) / 2 for x in xs)
+    ya = -H + apex * cap
+    # tiap goresan = jajar genjang dengan potongan datar di atas dan bawah: (x bawah, x atas, y bawah, y atas, lebar)
+    strokes = [
+        (a, a, -H, H, S), (b, b, -H, H, S),
+        (b + S / 2 - D / 2, a - S / 2 + D / 2, -H, H, D),   # diagonal N
+        (f1, b + S / 2 - D / 2, -H, H, D),                  # turun ke kaki kiri W
+        (f1, m, -H, ya, Di), (f2, m, -H, ya, Di),           # puncak tengah W
+        (f2, e, -H, H, D),
+    ]
+    objs = []
+    for k, (xb, xt, y0, y1, w) in enumerate(strokes):
+        v = [(xb - w / 2, y0), (xb + w / 2, y0), (xt + w / 2, y1), (xt - w / 2, y1)]
+        verts = [(x, -half, y) for x, y in v] + [(x, half, y) for x, y in v]
+        faces = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
+        objs.append(obj_from_arrays(f'nw{k}', verts, faces))
+    o = _join(objs)
+    o.rotation_euler = (0.10, -0.16, 0.30)  # condong mengikuti sumbu kristal, sisi kanan maju ke cahaya
+    return _remesh_smooth(o, 0.007, 0.5, 4)
 
 
 def inner_compass():
@@ -815,9 +813,9 @@ def inner_screens():
 
 
 INNERS = {
-    'inner1': dict(make=inner_monogram, target=6400, scale=1.45),
-    'inner2': dict(make=inner_compass, target=6000, scale=1.3),
-    'inner3': dict(make=inner_screens, target=5600, scale=1.3),
+    'inner1': dict(make=inner_monogram, target=6400, size=(0.86, None)),
+    'inner2': dict(make=inner_compass, target=6000, size=(1.30, None)),
+    'inner3': dict(make=inner_screens, target=5600, size=(1.18, None)),
 }
 
 
@@ -880,17 +878,10 @@ def build_inner(name, cfg):
     o = cfg['make']()
     o.name = name
     activate(o)
-    # skala = isi rongga kristal pasangannya (inner1 -> crystal1), cadangan cfg['scale'] kalau belum ada data
-    fits = json.load(open(FIT_PATH)) if os.path.exists(FIT_PATH) else {}
-    half = fits.get(name.replace('inner', 'crystal'))
-    if half:
-        dims = o.dimensions
-        # sumbu kedalaman (y) boleh sedikit melewati rongga: cangkang rongga tidak pernah terlihat langsung
-        allow = (1.02, 1.35, 1.02)
-        sc = min(2 * half[i] * allow[i] / max(dims[i], 1e-6) for i in range(3))
-    else:
-        sc = cfg['scale']
-    print(f'[{name}] skala {sc:.2f} (rongga {half})', flush=True)
+    # skala = lebar yang ditentukan. Dulu dipaksa muat di rongga, tapi rongga sudah dibuang (28 Des 2026,
+    # tools/blender/strip_cavity.py): kapsulnya kelihatan sebagai lonjong pucat yang mengurung objek.
+    sc = cfg['size'][0] / o.dimensions[0]
+    print(f'[{name}] skala {sc:.2f}', flush=True)
     o.scale = (sc,) * 3
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     decimate_to(o, cfg['target'])
@@ -900,9 +891,10 @@ def build_inner(name, cfg):
     sc = bpy.context.scene
     sc.cycles.samples = INNER_SAMPLES
 
-    # rig terang: langit dingin + kunci lembut kiri atas depan (kamera di -Y Blender)
-    world = set_world((0.66, 0.7, 0.8), 0.55)
-    key = add_light('key', 'SUN', (-1.2, -1.5, 1.8), 2.2, (1.0, 0.98, 0.95), angle=28)
+    # rig terang: kunci keras dari kanan atas, langit redup. Es mengaburkan semuanya, jadi objek harus punya sisi
+    # terang dan sisi gelap yang tegas supaya bentuknya masih terbaca lewat pembiasan (ref 07 dan 11).
+    world = set_world((0.50, 0.58, 0.76), 0.20)
+    key = add_light('key', 'SUN', (1.8, -0.62, 1.15), 4.4, (1.0, 0.985, 0.96), angle=9)
     # rig gelap: dua rim dari belakang samping, langit hampir hitam kebiruan
     rim1 = add_light('rim1', 'AREA', (-1.6, 1.4, 0.6), 160, (0.82, 0.9, 1.0), size=1.2)
     rim2 = add_light('rim2', 'AREA', (1.7, 1.2, 0.9), 120, (0.82, 0.9, 1.0), size=1.2)
@@ -911,8 +903,8 @@ def build_inner(name, cfg):
     mats = {'plaster': plaster_material(False), 'dark': plaster_material(True)}
     for variant, out_name in ([] if NOBAKE else [('plaster', f'{name}_color'), ('dark', f'{name}_dark_color')]):
         dark = variant == 'dark'
-        world.inputs['Color'].default_value = (0.02, 0.03, 0.05, 1) if dark else (0.66, 0.7, 0.8, 1)
-        world.inputs['Strength'].default_value = 0.4 if dark else 0.55
+        world.inputs['Color'].default_value = (0.02, 0.03, 0.05, 1) if dark else (0.50, 0.58, 0.76, 1)
+        world.inputs['Strength'].default_value = 0.4 if dark else 0.20
         key.hide_render = dark
         for l in (rim1, rim2, fill):
             l.hide_render = not dark
