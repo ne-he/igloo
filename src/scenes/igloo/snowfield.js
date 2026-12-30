@@ -18,7 +18,7 @@ import { loadHeights, buildSnowGeometry } from './snowGeometry.js'
 // matahari di shader, jadi latar depan tetap tajam walau bake cuma 64 px/m. Mip-nya meratakan sendiri di kejauhan.
 
 // Bisa di-tune live: __igloo.engine.scenes[0].getObjectByName('snowfield').material.uniforms
-export const SNOW_LOOK = { gain: [1.56, 1.61, 1.69], detail: 0.48, cavity: 0.18, glint: 0.9 }
+export const SNOW_LOOK = { gain: [1.56, 1.61, 1.69], detail: 0.36, cavity: 0.16, glint: 0.9, lift: 0.2 }
 
 export async function createSnowfield(globals, mouse) {
   const [heights, tInner, tOuter, tContact, tGlow, tDetail, tWind, [tTri, tMosaic]] = await Promise.all([
@@ -37,7 +37,7 @@ export async function createSnowfield(globals, mouse) {
       uShadow: { value: new Color('#6b6f76') }, uLit: { value: new Color('#a8aab2') },
       uGain: { value: new Vector3(...SNOW_LOOK.gain) }, // per kanal: bake matahari hangat ditarik ke biru dingin
       uDetail: { value: new Vector2(SNOW_LOOK.detail, SNOW_LOOK.cavity) },
-      uGlint: { value: SNOW_LOOK.glint },
+      uGlint: { value: SNOW_LOOK.glint }, uLift: { value: SNOW_LOOK.lift },
       uMousePos: { value: mouse }, uAlpha: { value: 1 },
     },
     vertexShader: /* glsl */ `
@@ -70,6 +70,7 @@ export async function createSnowfield(globals, mouse) {
       uniform vec3 uGain;
       uniform vec2 uDetail; // x kekuatan sinar di butiran, y gelap di celah
       uniform float uGlint;
+      uniform float uLift; // cahaya yang merambat di dalam salju: lekukan membiru, tidak pernah hitam seperti batu
       uniform float uAlpha;
       varying vec3 vWorld;
       varying vec3 vNormal;
@@ -127,6 +128,8 @@ export async function createSnowfield(globals, mouse) {
           float g = step(0.955, h) * smoothstep(0.86, 1.0, tw) * (1.0 - smoothstep(0.05, 0.16 + px * 8.0, length(o)));
           c += g * lit * uGlint * (1.0 - smoothstep(0.012, 0.03, px));
         }
+
+        c += uLift * vec3(0.80, 0.93, 1.22) * exp(-4.5 * c.g);
 
         // ---- cahaya igloo dan mouse ----
         if (m < 15.0) c += bakeAt(tGlow, p, dx, dy, 1.0 / 32.0) * (sin(p.x - uTime + 3.2) * 0.5 + 0.5) * c.r;
