@@ -6,6 +6,8 @@ import { clamp } from './math.js'
 
 /** Pengurangan skala sisi layar di puncak transisi: 0.28 = scene dirender di 0.72 lebar x 0.72 tinggi. */
 export const TRANSITION_SCALE_DROP = 0.28
+/** Sama, di puncak penerbangan masuk ke kristal (detail/flight.js): scene detail + dua pass es di frame yang sama. */
+export const FLIGHT_SCALE_DROP = 0.3
 const RAMP = 0.12 // porsi transisi untuk turun dan naik lagi (halus, tidak ada lompatan ketajaman)
 
 const smooth = (t) => t * t * (3 - 2 * t)

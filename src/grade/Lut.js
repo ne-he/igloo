@@ -73,14 +73,15 @@ export class LutMaterial extends ShaderMaterial {
         uniform float uGradientAlpha;
         varying vec2 vUv;
         void main() {
-          vec3 lin = texture2D(tDiffuse, sceneUv(tDiffuse, vUv, uSceneUv)).rgb;
+          vec4 src = texture2D(tDiffuse, sceneUv(tDiffuse, vUv, uSceneUv));
+          vec3 lin = src.rgb;
           vec3 s = linearToSrgb(clamp(lin, 0.0, 1.0));
           vec3 uvw = (s * (uLutSize - 1.0) + 0.5) / uLutSize;
           vec3 graded = mix(s, texture(tLUT, uvw).rgb, uIntensity);
           vec3 outc = srgbToLinear(graded);
           // satu-satunya "vignette" igloo: pojok kiri bawah sedikit lebih gelap
           outc *= mix(1.0, mix(0.8, 1.0, (vUv.x + vUv.y) * 0.5), uGradientAlpha);
-          gl_FragColor = vec4(outc, 1.0);
+          gl_FragColor = vec4(outc, src.a); // alpha 0 = lubang ke scene detail (crystals/Shatter.js)
         }
       `,
       uniforms: {

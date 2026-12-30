@@ -1,10 +1,12 @@
-import { Mesh, Group } from 'three'
-import gsap from 'gsap'
+import { Mesh, Group, Quaternion, Euler, Vector3 } from 'three'
 import { BaseScene } from '../../engine/BaseScene.js'
 import { loadGeometry, loadTexture } from '../../engine/Assets.js'
 import { bus } from '../../engine/Bus.js'
 import { CRYSTAL_COUNT } from '../sections.js'
+import { lerp } from '../../engine/math.js'
 import { MouseSim } from './MouseSim.js'
+import { createTunnel, TUNNEL } from './Tunnel.js'
+import { FLIGHT, flightState } from './flight.js'
 import {
   createBackground, createObjectMaterial, createLightShaft, createBokeh, createSparkles, createTrailParticles,
 } from './parts.js'
@@ -30,13 +32,17 @@ export const DETAIL_LOOK = {
 export const DETAIL = {
   sparkles: 250,
   trail: 10000, // jumlah asli igloo, tidak dikurangi (lihat laporan M6)
-  cameraFar: 4, // kamera z 4 -> 2.5 dalam 2 s inOut1 saat buka, balik ke 4 dalam 0.6 s saat tutup
-  cameraNear: 2.5,
   objectRadius: 0.95, // radius bounding sphere objek setelah dinormalisasi
   objectScale: [1.1, 1.2, 1.2], // skala per objek (igloo)
   objectPosition: [0.12, 0.08, 0],
   wobble: 0.035, // rad, goyang idle @ 0.3
+  shake: 0.05,
+  lerpTarget: 0.035,
 }
+
+const _q = new Quaternion()
+const _e = new Euler()
+const _v = new Vector3()
 
 /**
  * Scene detail proyek (M6): BaseScene dengan composer sendiri, dirender Engine hanya saat
@@ -47,16 +53,19 @@ export const DETAIL = {
 export class DetailScene extends BaseScene {
   constructor() {
     super({ key: 'detail' }, { fov: 45 })
-    this.camera.basePosition.set(0, 0, DETAIL.cameraFar)
+    this.camera.basePosition.set(0, 0, FLIGHT.near)
     this.camera.baseTarget.set(0, 0, 0)
     this.camera.displacement.set(0, 0) // tanpa parallax
-    this.camera.lerpPosition = 0.02
-    this.camera.shake = 0.05
+    this.camera.lerpPosition = 1 // gerak majunya sudah halus dari flight.js
+    this.camera.shake = DETAIL.shake
     this.camera.shakeSpeed = 0.05
     this.look = { ...DETAIL_LOOK }
     this.objects = []
     this.index = -1
-    this.cameraZ = { value: DETAIL.cameraFar }
+    this.centers = [] // pusat geometri objek (ruang kristal), dipakai menyamakan posisi saat masuk
+    this.scales = [] // ukuran objek di sini dibagi ukurannya di dalam kristal
+    this.flight = flightState(1)
+    this.source = null
     this.sim = null
   }
 
@@ -64,7 +73,8 @@ export class DetailScene extends BaseScene {
     this.engine = engine
     const g = engine.globals
     const names = Array.from({ length: CRYSTAL_COUNT }, (_, t) => t + 1)
-    const [geos, maps, perlin] = await Promise.all([
+    const [chunks, geos, maps, perlin] = await Promise.all([
+      loadGeometry('shatter3'),
       Promise.all(names.map((n) => loadGeometry(`inner${n}`))),
       Promise.all(names.map((n) => loadTexture(`inner${n}_dark_color.webp`, 'srgb-noflip').then(noFlip))),
       loadTexture('perlin.png', 'repeat'),
@@ -89,12 +99,15 @@ export class DetailScene extends BaseScene {
       pivot.visible = false
       this.objectGroup.add(pivot)
       this.objects.push(pivot)
+      this.centers.push(bs.center.clone())
+      this.scales.push(s)
     })
     this.shaft = createLightShaft(g, { perlin }, this.look)
     this.bokeh = createBokeh(g, { perlin }, this.look)
     this.sparkles = createSparkles(g, this.look, DETAIL.sparkles)
     this.trail = createTrailParticles(g, this.sim.uniform, this.look, DETAIL.trail)
-    this.add(this.shaft, this.bokeh, this.sparkles, this.trail)
+    this.tunnel = createTunnel(g, chunks, this.look)
+    this.add(this.shaft, this.bokeh, this.sparkles, this.trail, this.tunnel)
 
     bus.on('resize', ({ W, H, aspect }) => this.sim.setSize(W, H, aspect))
   }
@@ -121,33 +134,44 @@ export class DetailScene extends BaseScene {
     this.objects.forEach((o, i) => (o.visible = i === t))
   }
 
-  /** Animasi masuk: kamera z 4 -> 2.5 dalam 2 s inOut1, jejak mouse dikosongkan. instant = deep link. */
-  playIn(t, { instant = false } = {}) {
+  /** Mulai masuk ke proyek t. source = CrystalsScene.flightSource (null = deep link, langsung di posisi akhir). */
+  begin(t, source) {
     this.setProject(t)
+    this.source = source
     this.sim.clear()
-    gsap.killTweensOf(this.cameraZ)
-    if (instant) {
-      this.cameraZ.value = DETAIL.cameraNear
-      this.camera.basePosition.z = DETAIL.cameraNear
-      this.camera.snap()
-      return
-    }
-    this.cameraZ.value = DETAIL.cameraFar
-    this.camera.basePosition.z = DETAIL.cameraFar
     this.camera.snap()
-    gsap.to(this.cameraZ, { value: DETAIL.cameraNear, duration: 2, ease: 'inOut1' })
   }
 
-  /** Animasi keluar: kamera balik ke z 4 dalam 0.6 s. */
-  playOut() {
-    gsap.killTweensOf(this.cameraZ)
-    gsap.to(this.cameraZ, { value: DETAIL.cameraFar, duration: 0.6, ease: 'power2.inOut' })
+  setFlight(s) {
+    this.flight = s
   }
 
   update({ time, input }) {
-    this.camera.basePosition.z = this.cameraZ.value
+    const f = this.flight
+    const t = Math.max(0, this.index)
+    const cam = this.camera
+    const g = this.objectGroup
     const w = DETAIL.wobble
-    this.objectGroup.rotation.set(Math.sin(time * 0.3) * w, Math.cos(time * 0.3 * 0.83 + 1.1) * w, 0)
+    g.quaternion.setFromEuler(_e.set(Math.sin(time * 0.3) * w, Math.cos(time * 0.3 * 0.83 + 1.1) * w, 0))
+    g.position.fromArray(DETAIL.objectPosition)
+    cam.basePosition.set(0, 0, f.detailZ)
+    cam.baseTarget.set(0, 0, 0)
+    const k = f.settle
+    if (this.source && k < 1) {
+      // awal masuk: kamera dan objek = yang di scene kristal, dikali skala objek, jadi gambarnya berimpit
+      const { camera, origin, quaternion } = this.source
+      const s = this.scales[t]
+      cam.basePosition.x = (camera.position.x - origin.x) * s * (1 - k)
+      cam.basePosition.y = (camera.position.y - origin.y) * s * (1 - k)
+      cam.baseTarget.copy(camera.target).sub(origin).multiplyScalar(s * (1 - k))
+      _v.copy(this.centers[t]).applyQuaternion(quaternion).multiplyScalar(s)
+      g.position.lerp(_v, 1 - k)
+      g.quaternion.slerp(_q.copy(quaternion), 1 - k)
+    }
+    cam.shake = DETAIL.shake * k
+    cam.lerpTarget = lerp(1, DETAIL.lerpTarget, k)
+    this.tunnel.visible = f.p < 0.98
+    this.tunnel.position.z = -TUNNEL.travel * f.stream
     // posisi bokeh: x = -2.2 + sin(0.3 t) * 0.2, y = -0.87 + cos(0.24 t) * 0.2
     this.bokeh.position.x = -2.2 + Math.sin(0.3 * time) * 0.2
     this.bokeh.position.y = -0.87 + Math.cos(0.24 * time) * 0.2

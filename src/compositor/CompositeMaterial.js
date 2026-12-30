@@ -32,7 +32,10 @@ export class CompositeMaterial extends ShaderMaterial {
         // cabang detail (M6): diisi Engine kalau scene detail terdaftar
         tDetail: { value: null },
         uDetailProgress: { value: 0 },
-        uDetailProgress2: { value: 0 },
+        uDetailProgress2: { value: 0 }, // kedatangan di depan objek (dibaca verifikasi, bukan shader)
+        uDetailWarp: { value: 0 },
+        uSceneUvD: { value: new Vector2(1, 1) }, // porsi RT scene detail yang terisi (skala render saat terbang)
+        uDetailFade: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,

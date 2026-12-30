@@ -2,9 +2,6 @@
 // Garis depan diagonal bergerigi, ice cut dari mask R, blok geser dari mask G, gerigi dari mask B,
 // chromatic aberration spektral 5 sampel x blue noise, parallax vertikal 0.4.
 // Digerakkan posisi scroll saja (uProgress). Mask dan blue noise = tekstur buatan sendiri.
-// M6: cabang detail (forensik shader 6.8 d). Saat uDetailProgress > 0 scene scroll dicampur ke tDetail
-// dengan displacement es (mask R, UV x5 yang mengecil seiring progress, kekuatan 0.1) + displacement blok
-// (mask G, 0.005) + CA modulator 8. Pengganti frost-datatexture igloo = kanal R mask transisi kita sendiri.
 #include <igloo_common>
 #include <igloo_globals>
 #include <igloo_sceneuv>
@@ -18,8 +15,10 @@ uniform float uProgress;
 uniform vec2 uSceneUv1; // porsi RT yang terisi (skala render selama transisi)
 uniform vec2 uSceneUv2;
 uniform sampler2D tDetail;
-uniform float uDetailProgress; // 0..1, 1.25 s power3.in saat buka, power2.out saat tutup
-uniform float uDetailProgress2; // 0..1, 1.25 s sine.out mulai 0.75 s sesudahnya, mengendalikan CA sisi detail
+uniform float uDetailProgress; // 0..1, tepat 1 = kamera sudah di dalam es (flight.js)
+uniform vec2 uSceneUvD; // porsi RT detail yang terisi
+uniform float uDetailWarp; // 0..1, kecepatan terbang: tarikan lensa di tepi layar
+uniform float uDetailFade; // 0..1, lebur biasa untuk prefers-reduced-motion
 varying vec2 vUv;
 
 #define CA_SAMPLES 5
@@ -49,37 +48,39 @@ vec3 chromaticAberration(sampler2D tex, vec2 region, vec2 uv, float amount) {
   return sum / wsum;
 }
 
-// Cabang detail. Selama transisi detail scroll sudah dipusatkan ke kristal (uProgress 0), jadi sisi
-// "kristal" cukup satu scene: tScene1, atau tScene2 kalau scroll ternyata sudah lewat separuh transisi.
-vec3 detailComposite() {
-  float p = uDetailProgress;
-  float p2 = uDetailProgress2;
-  float transition = fit(p, 0.4, 1.0, 0.0, 1.0);
-  vec3 bn = blueNoise();
-  vec2 uvTex = vec2(vUv.x * uAspect, vUv.y);
-  // displacement es: pola mask R di-zoom keluar seiring progress (skala UV 5 -> 0)
-  vec2 frostUv = uvTex * 5.0 * (1.0 - p);
-  vec2 frost = vec2(texture2D(tMask, frostUv).r, texture2D(tMask, frostUv + vec2(0.37, 0.71)).r) * 2.0 - 1.0;
-  // displacement blok kecil dari mask G, hanya sumbu x
-  float tech = texture2D(tMask, uvTex * 0.1).g * 2.0 - 1.0;
-  vec2 disp = frost * 0.1 + vec2(tech * 0.005, 0.0);
-  float edge = smoothstep(1.0, 0.5, abs(2.0 * vUv.x - 1.0)) * smoothstep(1.0, 0.5, abs(2.0 * vUv.y - 1.0));
-  float modulator = 8.0 * edge;
+// Cabang detail (30 Des 2026): kamera masuk lewat kulit kristal yang terbuka, bukan dua gambar yang dilebur.
+// Scene kristal menulis alpha 0 di celah antar keping (premultiplied), isinya scene detail di piksel yang sama.
+// Selama melaju tepi layar tertarik seperti lensa + pelangi tipis, tengahnya selalu tajam.
+// Scroll sudah dipusatkan ke kristal (uProgress 0), jadi sisi kristal cukup satu scene: tScene1, atau tScene2 kalau
+// scroll ternyata sudah lewat separuh transisi.
+vec3 detailAt(vec2 uv) {
+  vec3 d = texture2D(tDetail, sceneUv(tDetail, uv, uSceneUvD)).rgb;
+  if (uDetailProgress < 1.0) {
+    vec4 s = uProgress < 0.5 ? texture2D(tScene1, sceneUv(tScene1, uv, uSceneUv1)) : texture2D(tScene2, sceneUv(tScene2, uv, uSceneUv2));
+    d = mix(s.rgb + (1.0 - clamp(s.a, 0.0, 1.0)) * d, d, uDetailFade);
+  }
+  return d;
+}
 
-  vec3 a = vec3(0.0);
-  vec3 d = vec3(0.0);
-  if (transition < 1.0) {
-    float ip = 1.0 - (1.0 - p) * (1.0 - p); // power2.out(p)
-    vec2 uv = vUv + disp * p;
-    float amount = modulator * ip * bn.r;
-    a = uProgress < 0.5 ? chromaticAberration(tScene1, uSceneUv1, uv, amount) : chromaticAberration(tScene2, uSceneUv2, uv, amount);
+vec3 detailComposite() {
+  vec3 sum = vec3(0.0);
+  vec3 wsum = vec3(1.0);
+  if (uDetailWarp <= 0.001) {
+    sum = detailAt(vUv);
+  } else {
+    vec2 cc = vUv - 0.5;
+    float d2 = dot(cc, cc);
+    float bn = blueNoise().r;
+    vec2 uv = vUv - cc * d2 * 0.22 * uDetailWarp;
+    wsum = vec3(0.0);
+    for (int i = 0; i < CA_SAMPLES; i++) {
+      float t = float(i) / float(CA_SAMPLES - 1);
+      vec3 w = pow(spectral(t) + 0.0001, vec3(1.0 / 2.2));
+      sum += detailAt(uv - cc * d2 * 0.30 * uDetailWarp * (float(i) + bn) / float(CA_SAMPLES)) * w;
+      wsum += w;
+    }
   }
-  if (transition > 0.0) {
-    float q = 1.0 - p2;
-    float iq = 1.0 - (1.0 - q) * (1.0 - q); // power2.out(1 - p2)
-    d = chromaticAberration(tDetail, vec2(1.0), vUv + disp * q, modulator * iq * bn.g);
-  }
-  return clamp(mix(a, d, transition), 0.0, 1.0);
+  return clamp(sum / wsum, 0.0, 1.0);
 }
 
 void main() {
@@ -88,11 +89,11 @@ void main() {
     return;
   }
   if (uProgress <= 0.0) {
-    gl_FragColor = texture2D(tScene1, sceneUv(tScene1, vUv, uSceneUv1));
+    gl_FragColor = vec4(texture2D(tScene1, sceneUv(tScene1, vUv, uSceneUv1)).rgb, 1.0);
     return;
   }
   if (uProgress >= 1.0) {
-    gl_FragColor = texture2D(tScene2, sceneUv(tScene2, vUv, uSceneUv2));
+    gl_FragColor = vec4(texture2D(tScene2, sceneUv(tScene2, vUv, uSceneUv2)).rgb, 1.0);
     return;
   }
 

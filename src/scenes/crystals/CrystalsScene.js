@@ -13,12 +13,15 @@ import { CrystalMaterial, makeFlatTexture, makeIceUniforms, setFlatColor, patchI
 import { createBackground, createBlurryText, createShapes, createSmoke } from './Background.js'
 import { MouseFrost } from './MouseFrost.js'
 import { createInclusions } from './Inclusions.js'
+import { Shatter } from './Shatter.js'
 import { CrystalLabels } from './Labels.js'
 import { RippleRing } from './LabelParts.js'
 import { NudgeScheduler, nudgeEnvelope, pointInRect } from './nudge.js'
 import { Plexus, PLEXUS } from './Plexus.js'
 import { MsdfFont } from '../../text/MsdfFont.js'
 import { bus } from '../../engine/Bus.js'
+import { lerp, smoothstep } from '../../engine/math.js'
+import { FLIGHT } from '../detail/flight.js'
 import content from '../../content/content.js'
 
 // Ketenangan bias per kristal (0 = facet membiaskan penuh, 1 = isi terlihat lurus). About paling tenang karena muka
@@ -57,8 +60,10 @@ const SETTLE_EPS = 0.003 // kristal dianggap diam di tengah kalau |pusat - progr
 const BUTTON_HIT_PX = 6 // kotak klik tombol OPEN diperbesar sekian px tiap sisi
 const HOVER_RATE = 12 // 1/detik, kecepatan kilau hover naik turun
 const FROST_RANGE = 0.2 // sim frost hanya jalan kalau kristal sedekat ini ke tengah (satuan progress)
-// Detail view (M6, blueprint 5.4): klik kristal -> kamera zoom -3.5 (power3.in), putaran berhenti, plexus berkedip.
-export const CRYSTAL_DETAIL = { zoom: -3.5, zoomIn: 1.25, zoomOut: 1.45 }
+// Detail (30 Des 2026): kulit kristal pecah jadi keping dan kamera masuk (Shatter.js, gerak di detail/flight.js).
+// still = detik sampai putaran kristal dan parallax berhenti saat dibuka, wake = sampai kembali saat ditutup.
+export const CRYSTAL_DETAIL = { still: 0.6, wake: 0.9 }
+const CAM_LERP = 0.035 // damping kamera scene ini saat biasa (BaseCamera), selama terbang 1 = tanpa tertinggal
 
 export const CRYSTAL_GRADE = { contrast: 1.12, pivot: 0.48, saturation: 0.62, blackPoint: 0.04, gamma: 1.45, shoulder: 0.8, tint: [0.0, 0.0, 0.004] }
 
@@ -84,7 +89,7 @@ export class CrystalsScene extends BaseScene {
     this.camera.displacement.set(0.1, 0.05)
     this.camera.shake = 0.02
     this.camera.shakeSpeed = 0.1
-    this.cameraZoom = 0
+    this.flight = null // { index, s } selama kamera menembus kristal (setFlight)
     this.crystals = []
     this.shared = { uProgress: { value: 0 }, uBlueOffset: { value: new Vector2() } }
     // handle verifikasi: showRT = tampilkan isi pass A, hideCrystals = kristal tidak dirender di pass B
@@ -121,10 +126,11 @@ export class CrystalsScene extends BaseScene {
     const names = Array.from({ length: CRYSTAL_COUNT }, (_, t) => t + 1)
     const linear = (f) => loadTexture(f, 'linear-noflip').then(flipForGltf)
     const srgb = (f) => loadTexture(f, 'srgb-noflip').then(flipForGltf)
-    const [crystalGeos, innerGeos, normals, roughs, innerMaps, blue, perlin, dot, atlas, shapes, wind, envSource, atlasInfo,
+    const [crystalGeos, shatterGeos, innerGeos, normals, roughs, innerMaps, blue, perlin, dot, atlas, shapes, wind, envSource, atlasInfo,
       font, advect, triangles] =
       await Promise.all([
         Promise.all(names.map((n) => loadGeometry(`crystal${n}`))),
+        Promise.all(names.map((n) => loadGeometry(`shatter${n}`))),
         Promise.all(names.map((n) => loadGeometry(`inner${n}`))),
         Promise.all(names.map((n) => linear(`crystal${n}_normal.webp`))),
         Promise.all(names.map((n) => linear(`crystal${n}_roughness.webp`))),
@@ -202,13 +208,27 @@ export class CrystalsScene extends BaseScene {
       const inclusions = createInclusions(g, [0, 1, 2].map((a) => (bb.max.getComponent(a) - bb.min.getComponent(a)) / 2), t + 1)
       bb.getCenter(inclusions.position)
       mesh.add(inclusions)
+      let shatter = null
+      if (REFRACTION === 'custom') {
+        const chunkMat = new CrystalMaterial({
+          normalMap: normals[t], roughnessMap: roughs[t], envMap: env, ice: this.ice, calm: ICE_CALM[t], shatter: true,
+        })
+        // frost dan kilau hover memakai objek uniform yang sama, jadi keping rapat = kristal utuh di frame yang sama
+        chunkMat.frost.tMouseFrost = material.frost.tMouseFrost
+        chunkMat.frost.uIceGlow = material.frost.uIceGlow
+        shatter = new Shatter(g, {
+          geometry: shatterGeos[t], shell: crystalGeos[t], material: chunkMat,
+          tDetail: engine.composite.uniforms.tDetail, uDetailUv: engine.composite.uniforms.uSceneUvD, seed: t + 1,
+        })
+        mesh.add(shatter)
+      }
       const smoke = createSmoke(g, { wind })
       smoke.position.set(0, -0.35, -0.9)
       smoke.material.uniforms.uSeed.value = t * 0.37
       group.add(mesh, smoke, plexus)
       const sign = () => (Math.random() < 0.5 ? -1 : 1)
       this.crystals.push({
-        group, mesh, inner, inclusions, smoke, material, frost, labels, plexus, ripple, labelsOn: false, plexusOn: false,
+        group, mesh, inner, inclusions, shatter, smoke, material, frost, labels, plexus, ripple, labelsOn: false, plexusOn: false,
         center: crystalCenter(t),
         spin: [11 * sign(), 14 * sign(), 6 * sign()],
         rand: 1.3 + t * 2.7, // fase goyang tetap (screenshot deterministik)
@@ -286,10 +306,15 @@ export class CrystalsScene extends BaseScene {
     const env = pmrem.fromEquirectangular(src).texture
     src.dispose()
     pmrem.dispose()
-    for (const c of this.crystals) {
-      c.material.envMap = env
-      c.material.needsUpdate = true
+    for (const m of this._iceMaterials()) {
+      m.envMap = env
+      m.needsUpdate = true
     }
+  }
+
+  /** Semua material es: kristal utuh + kepingnya. */
+  _iceMaterials() {
+    return this.crystals.flatMap((c) => (c.shatter ? [c.material, c.shatter.iceMaterial] : [c.material]))
   }
 
   /** Pass A ke _transmissionRT lalu siapkan state pass B. */
@@ -316,8 +341,10 @@ export class CrystalsScene extends BaseScene {
     this.ice.uTransmissionSize.value.set(a ? 4 : rt.width, a ? 4 : rt.height)
     if (a) this.ice.uTransmissionUv.value.set(1, 1)
     else this.ice.uTransmissionUv.value.copy(this.composer.uvScale)
-    this.blurryText.visible = !a
-    this.shapes.visible = !a
+    const covered = !!this.flight?.s.covered
+    this.bg.visible = !covered
+    this.blurryText.visible = !a && !covered
+    this.shapes.visible = !a && !covered
     const tint = a ? this.look.tintA : this.look.tintB
     this.ice.uIceTint.value.setRGB(tint[0], tint[1], tint[2])
     this.ice.uIceBack.value = a ? 1 : 0
@@ -331,9 +358,15 @@ export class CrystalsScene extends BaseScene {
         c.material.needsUpdate = true
       }
       c.mesh.visible = a || !this.debug.hideCrystals
-      c.inner.visible = a
-      c.inclusions.visible = a
-      c.smoke.visible = !a
+      if (c.shatter) {
+        c.shatter.setPass(a)
+        // pass B memakai keping, pass A tetap dinding belakang kristal utuh. Lewat layer, bukan visible: keping,
+        // isi, dan portal adalah anak mesh ini dan harus tetap dirender.
+        if (c.shatter.visible && (!a || c.shatter.full)) c.mesh.layers.disable(0)
+        else c.mesh.layers.enable(0)
+      }
+      c.inner.visible = c.inclusions.visible = a && !c.shatter?.full
+      c.smoke.visible = !a && !covered
     }
   }
 
@@ -345,8 +378,10 @@ export class CrystalsScene extends BaseScene {
     if (REFRACTION !== 'custom') return
     performance.mark?.('upload:crystals:passA')
     this._setPass('A')
+    for (const c of this.crystals) c.shatter.visible = true
     // pass A dirender ke _transmissionRT: compile varian RT (lihat BaseScene.upload)
     await compileToTarget(renderer, this, this.camera, this._transmissionRT)
+    for (const c of this.crystals) c.shatter.visible = this.flight?.index === this.crystals.indexOf(c)
     this._setPass('B')
   }
 
@@ -373,11 +408,11 @@ export class CrystalsScene extends BaseScene {
     this.ice.uIceBackShade.value = l.backShade
     this.ice.uIceGlowColor.value.set(l.glowColor)
     this.ice.uIceGlowShape.value.set(l.glowRim, l.glowGain, l.glowLift)
-    for (const c of this.crystals) {
-      c.material.envMapIntensity = l.envIntensity
-      if (c.material.isCrystalMaterial) {
-        c.material.clearcoat = l.clearcoat
-        c.material.clearcoatRoughness = l.coatRough
+    for (const m of this._iceMaterials()) {
+      m.envMapIntensity = l.envIntensity
+      if (m.isCrystalMaterial) {
+        m.clearcoat = l.clearcoat
+        m.clearcoatRoughness = l.coatRough
       }
     }
   }
@@ -494,41 +529,48 @@ export class CrystalsScene extends BaseScene {
     })
   }
 
-  /**
-   * Detail dibuka untuk kristal t (dipanggil DetailController). delay = setengah durasi pemusatan scroll.
-   * Kamera zoom -3.5 dalam 1.25 + delay s power3.in, putaran berhenti, parallax mati, plexus berkedip.
-   * instant = deep link: langsung ke state akhir.
-   */
-  detailIn(t, delay = 0, { instant = false } = {}) {
+  /** Detail dibuka untuk kristal t (DetailController): putaran dan parallax berhenti, plexus berkedip. instant = deep link. */
+  detailIn(t, { instant = false } = {}) {
     this.interactive = false
     this._setHovered(-1)
     // satu kristal sudah dibuka di sesi ini (klik, tombol, atau deep link): ajakan berhenti untuk sisa sesi
     this.nudger.markOpened()
     for (const c of this.crystals) this._endNudge(c)
-    gsap.killTweensOf([this, this.spin, this.camera])
-    const dur = CRYSTAL_DETAIL.zoomIn + delay
+    gsap.killTweensOf([this.spin, this.camera])
     if (instant) {
-      this.cameraZoom = CRYSTAL_DETAIL.zoom
       this.spin.value = 0
       this.camera.touchAmount = 0
       this.camera.snap()
       return
     }
-    gsap.to(this, { cameraZoom: CRYSTAL_DETAIL.zoom, duration: dur, ease: 'power3.in' })
-    gsap.to(this.spin, { value: 0, duration: dur, ease: 'power2.out' })
-    gsap.to(this.camera, { touchAmount: 0, duration: dur, ease: 'power2.out' })
+    gsap.to(this.spin, { value: 0, duration: CRYSTAL_DETAIL.still, ease: 'power2.out' })
+    gsap.to(this.camera, { touchAmount: 0, duration: CRYSTAL_DETAIL.still, ease: 'power2.out' })
     this.flashPlexus(t)
   }
 
-  /** Detail ditutup: zoom balik dalam 1.45 s power3.out, putaran dan parallax kembali. */
+  /** Detail tertutup dan kristal sudah utuh lagi: putaran dan parallax kembali. */
   detailOut() {
-    gsap.killTweensOf([this, this.spin, this.camera])
-    gsap.to(this, { cameraZoom: 0, duration: CRYSTAL_DETAIL.zoomOut, ease: 'power3.out' })
-    gsap.to(this.spin, { value: 1, duration: CRYSTAL_DETAIL.zoomOut, ease: 'power2.inOut' })
-    gsap.to(this.camera, {
-      touchAmount: 1, duration: CRYSTAL_DETAIL.zoomOut, ease: 'power2.inOut',
-      onComplete: () => (this.interactive = true),
+    gsap.killTweensOf([this.spin, this.camera])
+    gsap.to(this.spin, { value: 1, duration: CRYSTAL_DETAIL.wake, ease: 'power2.inOut' })
+    gsap.to(this.camera, { touchAmount: 1, duration: CRYSTAL_DETAIL.wake, ease: 'power2.inOut' })
+    this.interactive = true
+  }
+
+  /** Satu langkah penerbangan ke kristal t. s = flightState, null = kristal utuh dan kamera di jarak biasa. */
+  setFlight(t, s) {
+    this.flight = s ? { index: t, s } : null
+    this.camera.lerpPosition = s ? lerp(CAM_LERP, 1, smoothstep(0, 0.1, s.p)) : CAM_LERP
+    this.crystals.forEach((c, i) => {
+      if (!c.shatter) return
+      c.shatter.visible = !!s && i === t && s.p > 0.03
+      if (c.shatter.visible) c.shatter.set(s, ICE_CALM[t])
     })
+  }
+
+  /** Kamera dan putaran kristal t sekarang: scene detail menaruh objeknya persis di tempat yang terlihat dalam es. */
+  flightSource(t) {
+    const c = this.crystals[t]
+    return { camera: this.camera, origin: c.group.position, quaternion: c.mesh.quaternion }
   }
 
   /** Kedip plexus saat klik (igloo "hoverTimeline"): garis 3 x 0.075 s + 0.25 s, titik terang 1 -> 0 dalam 0.35 s. */
@@ -555,7 +597,7 @@ export class CrystalsScene extends BaseScene {
 
   update({ time, scroll, delta, input }) {
     const camY = 4 * VERTICAL_OFFSET * this.progress
-    this.camera.basePosition.set(0, camY, 5 + this.cameraZoom)
+    this.camera.basePosition.set(0, camY, this.flight ? this.flight.s.dist : FLIGHT.start)
     this.camera.baseTarget.set(0, camY, 0)
     const fov = 45 - 5 * Math.abs(scroll.velocity)
     if (Math.abs(this.camera.fov - fov) > 1e-4) {
@@ -605,7 +647,7 @@ export class CrystalsScene extends BaseScene {
     this.crystals.forEach((c, t) => {
       c.group.updateMatrixWorld(true)
       const near = Math.abs(c.center - this.progress) < FROST_RANGE
-      if (c.frost && near) {
+      if (c.frost && near && !(this.flight?.s.p > 0.1)) {
         let hit = null
         const hits = this._pointerSeen ? this.raycaster.intersectObject(c.mesh, false) : []
         if (hits.length && hits[0].uv1) hit = this._hit.copy(hits[0].uv1)
@@ -616,11 +658,11 @@ export class CrystalsScene extends BaseScene {
       // sorot tombol = hover (dihaluskan dari frame lalu) atau kedip ajakan
       c.labels.update({
         camera, mesh: c.mesh, offsetY, time: f.time, dt: f.dt, width: this._screenW, height: this._screenH,
-        snap: f.snap, enabled: Math.abs(offsetY) < 3, hot: Math.max(c.hover, c.env.glow), reduced,
+        snap: f.snap, enabled: Math.abs(offsetY) < 3 && !this.flight, hot: Math.max(c.hover, c.env.glow), reduced,
       })
       c.labelsOn = c.labels.visible
       c.plexus.update(f.dt, offsetY, pointScale)
-      c.plexusOn = c.plexus.visible
+      c.plexusOn = c.plexus.visible && !(this.flight?.s.p > 0.2) // simbol plus tidak lewat raksasa di depan lensa
       // cincin ajakan: dari balik siluet kristal (0.55 radius bola batas) menjalar ke 1.35 radius
       const sph = c.mesh.geometry.boundingSphere
       c.center3.copy(sph.center).applyMatrix4(c.mesh.matrixWorld)

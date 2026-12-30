@@ -180,6 +180,34 @@ const FROST_EMISSIVE = /* glsl */ `
   }
 `
 
+// Varian keping (30 Des 2026, Shatter.js): tiap keping digeser dan diputar di vertex shader. uCrack = celah retak
+// pertama yang tipis, uOpen = terbuka penuh. Kelopak: sisi dalam keping terangkat ke arah kamera, lalu tersibak keluar.
+const SHATTER_PARS = /* glsl */ `
+attribute vec3 _centr;
+attribute vec3 _rand;
+attribute float _cut;
+uniform float uOpen;
+uniform float uCrack;
+varying float vCut;
+vec3 shRot(vec3 a, float t, vec3 p) {
+  return p * cos(t) + cross(a, p) * sin(t) + a * dot(a, p) * (1.0 - cos(t));
+}
+vec3 shDir, shTang, shAxis;
+float shT, shPetal, shSpin;
+void shatterSetup() {
+  float rl = length(_centr.xy);
+  float a = atan(_centr.y, _centr.x) + (_rand.x - 0.5) * 0.5;
+  shDir = vec3(cos(a), sin(a), 0.0);
+  shTang = vec3(-shDir.y, shDir.x, 0.0);
+  shAxis = normalize(_rand * 2.0 - 1.0 + 1e-3);
+  // retakan merambat dari tengah: keping luar menyusul
+  shT = clamp(uOpen * 1.35 - 0.35 * min(rl / 1.2, 1.0), 0.0, 1.0);
+  shPetal = shT * (0.25 + 0.8 * _rand.y) + uCrack * 0.02 * _rand.y;
+  shSpin = shT * (_rand.z - 0.5) * 2.2;
+}
+vec3 shatterTurn(vec3 v) { return shRot(shTang, shPetal, shRot(shAxis, shSpin, v)); }
+`
+
 const ICE_FRAGMENT = /* glsl */ `
 {
   vec3 iceV = normalize(cameraPosition - vIceWorld);
@@ -217,9 +245,16 @@ const ICE_FRAGMENT = /* glsl */ `
     // Serapan Beer-Lambert per kanal, cahaya yang hilang diganti warna es dalam (biru tua keabuan).
     float iceBackZ = textureLod(tTransmission, gl_FragCoord.xy / uTransmissionSize, 0.0).a / ICE_DEPTH_SCALE;
     float iceThick = clamp(iceBackZ - vViewPosition.z, 0.0, uIceThickMax);
+#ifdef ICE_SHATTER
+    iceThick = mix(iceThick, min(iceThick, 0.2), uOpen); // keping lepas = lempeng tipis, bukan bongkah
+#endif
     vec3 iceT = exp(-uIceAbsorb * uIceDensity * iceThick);
     iceTransmitted = iceTransmitted * iceT + uIceDeepColor * (1.0 - iceT);
     iceTransmitted *= 1.0 - uIceEdge * iceGraze * iceGraze * iceGraze;
+#ifdef ICE_SHATTER
+    // ruang di belakangnya gelap: es baru terbaca sebagai es kalau badannya menangkap cahaya dari atas
+    iceTransmitted = mix(iceTransmitted, vec3(0.40, 0.49, 0.62) * (0.45 + 0.55 * iceN.y + 0.5 * iceGraze), uOpen * 0.42);
+#endif
   }
   // atenuasi dimatikan (= 1). Diffuse diganti penuh oleh cahaya terbias, spekular env tetap di atasnya.
   vec3 iceF = EnvironmentBRDF(iceN, iceV, material.specularColor, material.specularF90, material.roughness);
@@ -252,7 +287,7 @@ export function patchInnerDepth(material) {
 }
 
 export class CrystalMaterial extends MeshPhysicalMaterial {
-  constructor({ normalMap, roughnessMap, envMap, ice, frost, samples = 3, calm = 0 }) {
+  constructor({ normalMap, roughnessMap, envMap, ice, frost, samples = 3, calm = 0, shatter = false }) {
     super({
       color: new Color('#e0e8ef'),
       metalness: 0,
@@ -278,6 +313,8 @@ export class CrystalMaterial extends MeshPhysicalMaterial {
     this.frost = { tMouseFrost: { value: frost || emptyFrostTexture() }, uIceGlow: { value: 0 }, uIceCalm: { value: calm } }
     this.samples = samples
     this.defines = { ...this.defines, ICE_SAMPLES: samples }
+    this.shatter = shatter ? { uOpen: { value: 0 }, uCrack: { value: 0 }, uCrackGlow: { value: 0 } } : null
+    if (shatter) this.defines.ICE_SHATTER = 1
   }
 
   onBeforeCompile(shader) {
@@ -292,9 +329,29 @@ export class CrystalMaterial extends MeshPhysicalMaterial {
       .replace('#include <emissivemap_fragment>', FROST_EMISSIVE)
       .replace('#include <transmission_fragment>', ICE_FRAGMENT)
       .replace('#include <dithering_fragment>', ICE_DEPTH_OUT)
+    if (!this.shatter) return
+    Object.assign(shader.uniforms, this.shatter)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${SHATTER_PARS}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+  shatterSetup();
+  vCut = _cut;
+  objectNormal = shatterTurn(objectNormal);`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+  transformed = _centr + shatterTurn(transformed - _centr)
+    // cukup lebar untuk kamera saja, dan kedalamannya bertingkat: keping dilewati satu per satu
+    + shDir * (uCrack * 0.010 * (0.5 + _rand.x) + shT * (0.26 + 0.42 * _rand.x))
+    + vec3(0.0, 0.0, shT * mix(-0.55, 0.70, _rand.y));`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('uniform float uIceGlow;', 'uniform float uIceGlow;\nuniform float uOpen;\nuniform float uCrackGlow;\nvarying float vCut;')
+      // muka patahan baru: halus tanpa peta normal, cahaya dari celah menyala di sepanjang patahan
+      .replace('roughnessFactor *= 1.0 - iceFrost;', 'roughnessFactor *= 1.0 - iceFrost;\n  roughnessFactor = mix(roughnessFactor, 0.22, vCut);')
+      .replace('mapN.xy *= normalScale * (1.0 - iceFrost);', 'mapN.xy *= normalScale * (1.0 - iceFrost) * (1.0 - step(0.5, vCut));')
+      .replace('#include <lights_physical_fragment>', `totalEmissiveRadiance += vCut * uIceGlowColor * (uCrackGlow * 0.35 + 0.03 * uOpen);
+#include <lights_physical_fragment>`)
   }
 
   customProgramCacheKey() {
-    return `ice-refraction-frost-${this.samples}`
+    return `ice-refraction-frost-${this.samples}${this.shatter ? '-shatter' : ''}`
   }
 }

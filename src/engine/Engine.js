@@ -12,7 +12,7 @@ import { Input } from './Input.js'
 import { Scroll, SCROLL } from './Scroll.js'
 import { SceneComposer } from './SceneComposer.js'
 import { AdaptiveDPR } from './AdaptiveDPR.js'
-import { transitionLoad, TRANSITION_SCALE_DROP } from './transitionLoad.js'
+import { transitionLoad, TRANSITION_SCALE_DROP, FLIGHT_SCALE_DROP } from './transitionLoad.js'
 import { renderTargetType } from './rtType.js'
 import { CompositeMaterial, createFullscreenTriangle } from '../compositor/CompositeMaterial.js'
 import { compileToTarget } from './BaseScene.js'
@@ -372,11 +372,20 @@ export class Engine {
     const frame = { time, ratio, delta: ticker.delta, scroll: this.scroll, input: this.input, engine: this }
     const u = this.composite.uniforms
     const dp = this.detail ? u.uDetailProgress.value : 0
+    const fly = dp > 0 ? this.detail.flight.load : 0
     const load = next ? transitionLoad(st.transition) : 0
+    // Scene detail lebih dulu: kulit kristal yang terbuka membiaskan gambar detail di frame yang sama
+    if (this.detail) {
+      this.detail.active = dp > 0
+      if (dp > 0) {
+        u.tDetail.value = this._renderSection(this.detail, dp, frame, 1 - FLIGHT_SCALE_DROP * this.detail.flight.loadDetail)
+        u.uSceneUvD.value.copy(this.detail.composer.uvScale)
+      }
+    }
     // Detail terbuka penuh: scene scroll tidak dirender dan tidak di-update sama sekali (hemat GPU).
     // Composite tidak membaca tScene1/tScene2 saat uDetailProgress = 1, jadi tekstur lama aman dibiarkan.
     if (dp < 1) {
-      const scale = 1 - TRANSITION_SCALE_DROP * load
+      const scale = 1 - Math.max(TRANSITION_SCALE_DROP * load, FLIGHT_SCALE_DROP * fly)
       const t1 = this._renderSection(cur, st.current.progress, frame, scale)
       const t2 = next ? this._renderSection(next, st.next.progress, frame, scale) : t1
       u.tScene1.value = t1
@@ -385,10 +394,6 @@ export class Engine {
       u.uSceneUv2.value.copy((next || cur).composer.uvScale)
     }
     u.uProgress.value = st.transition
-    if (this.detail) {
-      this.detail.active = dp > 0
-      if (dp > 0) u.tDetail.value = this._renderSection(this.detail, dp, frame)
-    }
     this.composite.jitter()
     if (this.ui) this.ui.update(frame)
     this.composer.render(ticker.delta / 1000)

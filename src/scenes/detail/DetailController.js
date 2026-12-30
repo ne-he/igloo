@@ -5,23 +5,15 @@ import { crystalCenter } from '../sections.js'
 import { projectPath, HOME } from '../../router/Router.js'
 import { audio, SOUNDS } from './audio.js'
 import content from '../../content/content.js'
+import { FLIGHT, flightState } from './flight.js'
 
-// Orkestrasi buka/tutup detail proyek (blueprint 5.4, skill ref 01 bagian 6.2). Angka persis igloo:
+// Orkestrasi buka/tutup detail proyek. 30 Des 2026: dulu dua gambar dilebur dengan distorsi (cara igloo), sekarang
+// kristalnya pecah dan kamera masuk ke dalamnya. Semua gerak dari satu angka this.fly.p (flight.js):
 //  buka : scroll dipusatkan ke kristal (durasi expo.out(fit(jarak, 0, 0.2, 0.05, 1)) * 1.5), a = setengahnya,
-//         uDetailProgress 0 -> 1 (1.25 s power3.in) di a, uDetailProgress2 0 -> 1 (1.25 s sine.out) di a + 0.75,
-//         navigasi diblokir sampai a + 2.
-//  tutup: uDetailProgress -> 0 (1.25 s power2.out), uDetailProgress2 -> 0 (0.6 s), scroll aktif lagi setelah 1 s.
-//  deep link: langsung state akhir (progress 1), intro dilewati main.js.
-export const DETAIL_TIMING = {
-  in: 1.25,
-  in2: 1.25,
-  in2Delay: 0.75,
-  out: 1.25,
-  out2: 0.6,
-  scrollBack: 1,
-  settle: 2, // detik sesudah a sampai navigasi dibuka lagi
-  panelAt: 1.0, // detik sesudah a: panel teks + tombol Close mulai muncul [?] angka igloo tidak tercatat
-}
+//         p 0 -> 1 mulai di a selama FLIGHT.in, panel teks di p = FLIGHT.panelAt, navigasi dibuka lagi di p = 1.
+//  tutup: p diputar mundur selama FLIGHT.out, kristal merapat lagi, scroll aktif sesudah utuh.
+//  deep link: langsung p = 1. prefers-reduced-motion: tanpa terbang, lebur singkat (fade).
+export const DETAIL_FADE = 0.45 // detik lebur untuk prefers-reduced-motion
 
 const expoOut = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x))
 
@@ -44,6 +36,8 @@ export class DetailController {
     this.index = -1
     this.slug = null
     this.tl = null
+    this.fly = { p: 0, fade: 0 }
+    this._mqReduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
 
     bus.on('crystal_click', ({ index }) => this.requestOpen(index))
     bus.on('detail_close', () => this.requestClose())
@@ -77,7 +71,29 @@ export class DetailController {
   _kill() {
     this.tl?.kill()
     this.tl = null
-    gsap.killTweensOf([this.u.uDetailProgress, this.u.uDetailProgress2])
+    gsap.killTweensOf(this.fly)
+  }
+
+  /** Terapkan this.fly.p ke kedua scene dan composite. */
+  _applyFlight() {
+    const u = this.u
+    const s = flightState(this.fly.p, this.detail.scales[this.index])
+    u.uDetailProgress.value = s.dp
+    u.uDetailProgress2.value = s.dp2
+    u.uDetailWarp.value = s.warp
+    u.uDetailFade.value = 0
+    this.detail.setFlight(s)
+    this.crystals.setFlight(this.index, s.p > 0 ? s : null)
+  }
+
+  /** Versi tanpa gerak: detail sudah di posisi akhir, gambarnya dilebur. */
+  _applyFade() {
+    const u = this.u
+    const f = this.fly.fade
+    u.uDetailProgress.value = u.uDetailProgress2.value = u.uDetailFade.value = f
+    u.uDetailWarp.value = 0
+    this.detail.setFlight(flightState(1))
+    this.crystals.setFlight(this.index, null)
   }
 
   open(slug, { instant = false } = {}) {
@@ -85,7 +101,6 @@ export class DetailController {
     if (index < 0) return false
     const e = this.engine
     const s = e.scroll
-    const u = this.u
     // rute proyek ke proyek lain saat sudah terbuka (lewat history): ganti isi langsung
     if (this.state === 'open' && !instant) {
       this._setContent(index)
@@ -104,10 +119,10 @@ export class DetailController {
     if (instant) {
       s.setN(targetN)
       this.crystals.camera.snap()
-      this.crystals.detailIn(index, 0, { instant: true })
-      u.uDetailProgress.value = 1
-      u.uDetailProgress2.value = 1
-      this.detail.playIn(index, { instant: true })
+      this.crystals.detailIn(index, { instant: true })
+      this.detail.begin(index, null)
+      this.fly.p = 1
+      this._applyFlight()
       this._setContent(index)
       this.panel.show()
       e.ui?.setDetailMode(true, { instant: true })
@@ -133,25 +148,44 @@ export class DetailController {
       })
     }
     const a = dur * 0.5
-    this.crystals.detailIn(index, a)
-    const T = DETAIL_TIMING
-    const tl = gsap.timeline()
-    tl.call(() => {
-      audio.play(SOUNDS.enter)
-      this.detail.playIn(index)
-    }, null, a)
-    tl.fromTo(u.uDetailProgress, { value: 0 }, { value: 1, duration: T.in, ease: 'power3.in', immediateRender: false }, a)
-    tl.fromTo(u.uDetailProgress2, { value: 0 }, { value: 1, duration: T.in2, ease: 'sine.out', immediateRender: false }, a + T.in2Delay)
-    tl.call(() => {
-      this._setContent(index)
+    this.crystals.detailIn(index)
+    this._setContent(index)
+    this.panel.prime()
+    const showPanel = () => {
       this.panel.show()
       e.ui?.setDetailMode(true)
       audio.play(SOUNDS.projectText)
-    }, null, a + T.panelAt)
-    tl.call(() => {
+    }
+    const opened = () => {
       this.state = 'open'
       this.router?.unblock()
-    }, null, a + T.settle)
+    }
+    const tl = gsap.timeline()
+    if (this._mqReduced?.matches) {
+      tl.call(() => {
+        audio.play(SOUNDS.enter)
+        this.detail.begin(index, null)
+      }, null, dur)
+      tl.fromTo(this.fly, { p: 0, fade: 0 }, {
+        fade: 1, duration: DETAIL_FADE, ease: 'none', immediateRender: false, onUpdate: () => this._applyFade(),
+      }, dur)
+      tl.call(() => {
+        this.fly.p = 1
+        this._applyFlight()
+        showPanel()
+      }, null, dur + DETAIL_FADE)
+      tl.call(opened, null, dur + DETAIL_FADE + 0.4)
+    } else {
+      tl.call(() => {
+        audio.play(SOUNDS.enter)
+        this.detail.begin(index, this.crystals.flightSource(index))
+      }, null, a)
+      tl.fromTo(this.fly, { p: 0 }, {
+        p: 1, duration: FLIGHT.in, ease: 'none', immediateRender: false, onUpdate: () => this._applyFlight(),
+      }, a)
+      tl.call(showPanel, null, a + FLIGHT.in * FLIGHT.panelAt)
+      tl.call(opened, null, a + FLIGHT.in)
+    }
     this.tl = tl
     return true
   }
@@ -160,36 +194,41 @@ export class DetailController {
     if (this.state === 'closed') return false
     this._kill()
     const e = this.engine
-    const u = this.u
-    const T = DETAIL_TIMING
     this.state = 'closing'
     audio.play(SOUNDS.leave)
-    this.crystals.detailOut()
-    this.detail.playOut()
     this.panel.hide()
     e.ui?.setDetailMode(false, { instant })
-    if (instant) {
-      u.uDetailProgress.value = 0
-      u.uDetailProgress2.value = 0
-      e.scroll.enabled = true
-      this.state = 'closed'
-      return true
-    }
-    this.router?.block()
-    const tl = gsap.timeline()
-    tl.to(u.uDetailProgress, { value: 0, duration: T.out, ease: 'power2.out' }, 0)
-    tl.to(u.uDetailProgress2, { value: 0, duration: T.out2, ease: 'power2.out' }, 0)
-    tl.call(() => {
+    const closed = () => {
+      this.fly.p = this.fly.fade = 0
+      this._applyFlight()
+      this.crystals.detailOut()
       e.scroll.enabled = true
       // timer diam auto-center mulai dari sini, bukan dari input terakhir sebelum detail
       e.scroll.lastInputTime = e.ticker.time * 1000
-    }, null, T.scrollBack)
-    tl.call(() => {
       this.state = 'closed'
       this.index = -1
       this.slug = null
-      this.router?.unblock()
-    }, null, T.out)
+    }
+    if (instant) {
+      closed()
+      return true
+    }
+    this.router?.block()
+    const reduced = this._mqReduced?.matches
+    const tl = gsap.timeline({
+      onComplete: () => {
+        closed()
+        this.router?.unblock()
+      },
+    })
+    if (reduced) {
+      this.fly.fade = 1
+      tl.to(this.fly, { fade: 0, duration: DETAIL_FADE, ease: 'none', onUpdate: () => this._applyFade() })
+    } else {
+      // sumber posisi dipasang ulang: deep link dan ganti proyek lewat history belum punya
+      this.detail.source = this.crystals.flightSource(this.index)
+      tl.to(this.fly, { p: 0, duration: FLIGHT.out * this.fly.p, ease: 'none', onUpdate: () => this._applyFlight() })
+    }
     this.tl = tl
     return true
   }

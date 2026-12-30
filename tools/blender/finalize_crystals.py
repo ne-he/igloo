@@ -1,6 +1,7 @@
 """Finalisasi aset kristal setelah build_crystals.py: bake PNG master -> WebP, glb mentah -> glb Draco.
 
-Pakai (dari root projek):  python tools/blender/finalize_crystals.py [--inner] [--geo]
+Pakai (dari root projek):  python tools/blender/finalize_crystals.py [--inner] [--geo] [--shatter]
+  --shatter = cuma glb keping dari build_shatter.py.
   --inner = cuma bake objek dalam + semua glb, --geo = cuma glb. JANGAN jalankan tanpa opsi kalau normal kristal di
   public sudah diperkecil ke 1536 (tools/textures/shrink_normals.py): mode penuh menimpanya dengan master 2048.
 - PNG master tetap di tools/blender/out/bakes/ (tidak masuk public, tidak masuk git).
@@ -30,7 +31,7 @@ GEO_NAMES = [f'crystal{n}' for n in (1, 2, 3)] + [f'inner{n}' for n in (1, 2, 3)
 def main():
     os.makedirs(GEO, exist_ok=True)
     total = 0
-    geo_only, inner_only = '--geo' in sys.argv, '--inner' in sys.argv
+    geo_only, inner_only = '--geo' in sys.argv or '--shatter' in sys.argv, '--inner' in sys.argv
     for name, q in JOBS:
         if geo_only or (inner_only and not name.startswith('inner')):
             continue
@@ -43,11 +44,12 @@ def main():
         total += os.path.getsize(dst)
         print(f'{name}.webp {os.path.getsize(dst) / 1024:.0f} KB')
     cli = os.path.join(ROOT, 'node_modules', '@gltf-transform', 'cli', 'bin', 'cli.js')
-    for n in GEO_NAMES:
+    shatter = '--shatter' in sys.argv
+    for n in ([f'shatter{k}' for k in (1, 2, 3)] if shatter else GEO_NAMES):
         src = os.path.join(RAW, f'{n}.glb')
         dst = os.path.join(GEO, f'{n}.glb')
         subprocess.run(['node', cli, 'draco', src, dst, '--quantize-position', '14', '--quantize-texcoord', '12',
-                        '--quantize-normal', '10'], check=True, cwd=ROOT, capture_output=True)
+                        '--quantize-normal', '10', '--quantize-generic', '12'], check=True, cwd=ROOT, capture_output=True)
         total += os.path.getsize(dst)
         print(f'{n}.glb {os.path.getsize(src) / 1024:.1f} KB -> {os.path.getsize(dst) / 1024:.1f} KB (Draco)')
     print(f'total {total / 1024 / 1024:.2f} MB')

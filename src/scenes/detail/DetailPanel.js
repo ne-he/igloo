@@ -420,6 +420,16 @@ export class DetailPanel extends Group {
     this.lane.set(_center, _flat, ln.w, this.height + 4 * PANEL.lane.soft, PANEL.lane.soft, PANEL.lane.soft * 0.5, 1)
   }
 
+  /** Gambar panel dalam keadaan kosong: geometri teksnya diunggah ke GPU sekarang, bukan di tengah penerbangan. */
+  prime() {
+    this.tl?.kill()
+    for (const m of this._meshes()) m.uniforms.uShow1.value = m.uniforms.uShow2.value = 0
+    for (const s of this._shapeMeshes()) s.material.uniforms.uShow.value = 0
+    this.arrows.material.opacity = 0
+    this.laneShow.value = 0
+    this.visible = true
+  }
+
   /**
    * Reveal blok per blok: judul, kalimat pembuka, lalu tiap blok (label + semua butir + garis) mulai bersamaan
    * dengan jeda antar blok pendek. Tiap mesh tetap uShow1 0.4 s + uShow2 0.75 s sine.out (wipe + scramble igloo).
