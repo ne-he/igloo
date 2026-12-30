@@ -3,8 +3,10 @@ import {
   NearestFilter, Matrix4, Quaternion, Euler, Vector3, Vector4, Group,
 } from 'three'
 import '../../glsl/chunks.js'
+import { ICE_DETAIL } from '../../glsl/iceDetail.js'
 import { loadGeometry, loadTexture } from '../../engine/Assets.js'
 import { fit, smoothstep, lerp, lerpFPS, clamp } from '../../engine/math.js'
+import { smoothNormals } from '../../engine/smoothNormals.js'
 import { createOutline, createCage } from './IglooLines.js'
 import { Plexus, createDigitsTexture } from './Plexus.js'
 import { IntroDigits } from './IntroDigits.js'
@@ -15,6 +17,8 @@ import { IntroDigits } from './IntroDigits.js'
 // displacement + pantulan tanah per bata ditulis ke DataTexture yang dibaca shader.
 
 export const BLUE = new Vector3(0.5, 0.7, 1.0)
+// arah matahari bake (tools/blender/build_igloo.py: elevasi 30, azimut 8 derajat) di koordinat three
+export const SUN = new Vector3(0.857, 0.5, -0.12).normalize()
 // Hover fakta (BrickFacts.js): bata yang di-hover melayang sedikit lebih jauh dari tetangganya.
 // push = tambahan displacement radial (ikut menyalakan emisi biru di shader), rise = naik dalam unit dunia,
 // bob = ayunan naik turun pelan, lerp = faktor per frame 60 fps (dua tahap, jadi masuk dan keluarnya halus).
@@ -79,6 +83,7 @@ export function splitBricks(geo) {
     g.setAttribute('position', new BufferAttribute(p, 3))
     g.setAttribute('uv', new BufferAttribute(t, 2))
     g.setAttribute('_emission', new BufferAttribute(e, 1))
+    g.setAttribute('normal', new BufferAttribute(smoothNormals(p, b.tris), 3))
     g.setIndex(new BufferAttribute(n > 65535 ? new Uint32Array(b.tris) : new Uint16Array(b.tris), 1))
     g.computeBoundingBox()
     g.computeBoundingSphere()
@@ -99,6 +104,13 @@ const VERT = /* glsl */ `
   varying vec3 vWorld;
   varying float vEmission;
   varying vec3 vOpt;
+  varying vec3 vLocal;
+  varying vec3 vNormalL;
+  flat varying vec3 vSunL; // matahari dan arah atas di ruang bata: relief ikut benar saat bata miring
+  flat varying vec3 vUpL;
+  flat varying vec3 vSeed;
+  varying vec3 vViewL;
+  uniform vec3 uSun;
   void main() {
     #include <batching_vertex>
     vec4 world = modelMatrix * batchingMatrix * vec4(position, 1.0);
@@ -109,6 +121,13 @@ const VERT = /* glsl */ `
     vUv = vec2(uv.x, 1.0 - uv.y);
     vWorld = world.xyz;
     vEmission = _emission;
+    vLocal = position;
+    vNormalL = normal;
+    mat3 turn = mat3(batchingMatrix);
+    vSunL = uSun * turn; // = transpose(turn) * uSun
+    vUpL = vec3(0.0, 1.0, 0.0) * turn;
+    vViewL = (cameraPosition - world.xyz) * turn;
+    vSeed = fract(sin(vec3(12.9898, 78.233, 37.719) * float(id + 1)) * 43758.5453);
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `
@@ -127,6 +146,15 @@ const FRAG = /* glsl */ `
   varying float vEmission;
   varying vec3 vOpt;
   uniform float uSnowLift;
+  uniform vec4 uRelief; // x kuat relief besar, y relief halus, z cekungan, w retakan
+  uniform vec4 uFrost; // x salju menempel di sisi atas, y es jernih, z kilap es, w beda nada antar bata
+  varying vec3 vLocal;
+  varying vec3 vNormalL;
+  flat varying vec3 vSunL;
+  flat varying vec3 vUpL;
+  flat varying vec3 vSeed;
+  varying vec3 vViewL;
+  ${ICE_DETAIL}
   uniform vec4 uSnow; // x butiran, y kilau, z rim tembus, w 1 = matikan bayangan dingin (audit visual Nov 2026)
   float hash13(vec3 p) {
     p = fract(p * 0.1031);
@@ -140,6 +168,30 @@ const FRAG = /* glsl */ `
     // bake mengikuti eksposur lembah (rata-rata muka luar ~0.49 sRGB), LUT scene menghancurkan bayangan,
     // jadi bata dinaikkan di sini (linear) supaya sisi yang menghadap kamera tetap abu terang seperti ref 03
     c *= uExposure;
+
+    // permukaan (30 Des 2026): bake 2048 untuk 70 bata terlalu kasar dari dekat, jadi relief ubin dipasang di atasnya
+    // sebagai rasio cahaya. Dua skala: goresan pahat + kerak es, lalu butiran.
+    vec3 nL = normalize(vNormalL);
+    vec3 tw3 = iceWeights(nL);
+    vec3 pL = vLocal + vSeed * 7.0; // tiap bata memakai potongan ubin yang lain
+    vec4 r1 = iceRelief(pL, tw3, 0.33);
+    vec4 r2 = iceRelief(pL, tw3, 0.82);
+    vec3 vein = iceVeins(pL, tw3, 0.36);
+    // salju menumpuk di sisi atas dan di cekungan, menutup goresan di bawahnya
+    float top = dot(nL, vUpL);
+    float cap = smoothstep(0.35, 0.80, top + (vein.b - 0.5) * 0.9) * uFrost.x;
+    float icy = vein.g * (1.0 - cap) * uFrost.y * smoothstep(0.15, 0.75, vSeed.x + 0.2);
+    float hold = 1.0 - 0.75 * cap;
+    vec3 nB = iceBend(nL, (r1.xyz * uRelief.x + r2.xyz * uRelief.y * (1.0 - 0.6 * icy)) * hold);
+    float lit = iceSun(nB, vSunL, vUpL, 0.42) / iceSun(nL, vSunL, vUpL, 0.42);
+    float cav = ((r1.w - 0.5) + 0.6 * (r2.w - 0.5)) * hold;
+    vec3 stone = c * clamp(lit, 0.45, 1.75) * (1.0 + cav * uRelief.z);
+    stone *= 1.0 + (vSeed.y - 0.5) * uFrost.w;
+    // es jernih: lebih gelap dan biru, retakannya terlihat di dalam
+    stone = mix(stone, stone * vec3(0.66, 0.80, 0.98), icy);
+    stone += vein.r * uRelief.w * (0.35 + 0.65 * icy) * (1.0 - cap) * vec3(0.20, 0.25, 0.31);
+    stone = mix(stone, max(stone, c * 1.12) + 0.05, cap * 0.8);
+    c = stone;
 
     // balok salju padat (audit visual Nov 2026): bayangan dingin kebiruan, butiran halus, kilau kristal es kecil,
     // pinggir tembus cahaya biru. Normal dari turunan layar (geometri bata tidak membawa normal).
@@ -157,6 +209,9 @@ const FRAG = /* glsl */ `
     float tw = pow(max(sin(uTime * 2.3 + h * 40.0 + dot(V, vec3(17.0, 11.0, 23.0))), 0.0), 8.0);
     c += step(0.993, h) * tw * uSnow.y * vec3(0.9, 0.96, 1.0);
     float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
+    // kilap basah cuma di bercak es, arahnya mengikuti relief
+    vec3 hL = normalize(vSunL + normalize(vViewL));
+    c += icy * uFrost.z * pow(max(dot(nB, hL), 0.0), 26.0) * vec3(0.85, 0.94, 1.0);
     c += rim * uSnow.z * vec3(0.72, 0.86, 1.0);
 
     // intro: dibangun dari atas ke bawah, pita scan biru berpola segitiga, di bawah pita belum ada (discard)
@@ -195,7 +250,7 @@ const _one = new Vector3(1, 1, 1)
 
 /** BatchedMesh 70 bata + simulasi CPU per frame. */
 export class Bricks {
-  constructor(globals, bricks, { tMap, tMapExploded, tTriangles }) {
+  constructor(globals, bricks, { tMap, tMapExploded, tTriangles, tIceDetail, tIceVeins }) {
     this.bricks = bricks
     const size = Math.ceil(Math.sqrt(bricks.length))
     this.options = new DataTexture(new Float32Array(size * size * 4), size, size, RGBAFormat, FloatType)
@@ -216,6 +271,11 @@ export class Bricks {
         uExposure: { value: 1.4 }, // grade igloo v2 (M2) 1.15, dinaikkan Nov 2026: bata terbaca salju, bukan beton
         uSnowLift: { value: 0.45 }, // diukur Nov 2026: bata 89 -> sekitar 130 dari 255, setara tanah (133)
         uSnow: { value: new Vector4(0.06, 0.55, 0.16, 0.0) },
+        tIceDetail: { value: tIceDetail },
+        tIceVeins: { value: tIceVeins },
+        uSun: { value: SUN },
+        uRelief: { value: new Vector4(2.6, 1.1, 1.5, 0.8) },
+        uFrost: { value: new Vector4(1.0, 0.8, 0.35, 0.10) },
         uBlue: { value: BLUE },
         uGlimmer: { value: new Vector3(GLIMMER_GLOW.inner, GLIMMER_GLOW.face, GLIMMER_GLOW.cool) },
       },
@@ -327,14 +387,16 @@ export class Bricks {
  */
 export class IglooHero extends Group {
   static async create(globals, mouse) {
-    const [geo, tMap, tMapExploded, tTriangles, digits] = await Promise.all([
+    const [geo, tMap, tMapExploded, tTriangles, tIceDetail, tIceVeins, digits] = await Promise.all([
       loadGeometry('igloo'),
       loadTexture('igloo_color.webp', 'srgb'),
       loadTexture('igloo_exploded_color.webp', 'srgb'),
       loadTexture('triangles_tiling.png', 'srgb-repeat'),
+      loadTexture('ice_detail.webp', 'data-repeat'),
+      loadTexture('ice_veins.webp', 'data-repeat'),
       createDigitsTexture(),
     ])
-    return new IglooHero(globals, mouse, geo, { tMap, tMapExploded, tTriangles }, digits)
+    return new IglooHero(globals, mouse, geo, { tMap, tMapExploded, tTriangles, tIceDetail, tIceVeins }, digits)
   }
 
   constructor(globals, mouse, geo, textures, digits) {
