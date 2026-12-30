@@ -1,4 +1,4 @@
-import { MeshPhysicalMaterial, Color, Vector2, Vector3, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, ClampToEdgeWrapping, NoColorSpace } from 'three'
+import { MeshPhysicalMaterial, Color, Vector2, Vector3, Vector4, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, ClampToEdgeWrapping, NoColorSpace } from 'three'
 
 // Material es (blueprint 5.3, skill ref 02 bagian 6.1). MeshPhysicalMaterial dengan transmission = 0
 // (jadi three TIDAK menjalankan transmission pass bawaannya), lalu chunk transmisi diganti lewat
@@ -271,14 +271,21 @@ const ICE_DEPTH_OUT = /* glsl */ `
 /**
  * Objek dalam (MeshBasicMaterial) juga menulis kedalamannya ke alpha RT pass A, jadi tebal es di depan
  * objek dalam dihitung sampai permukaan objek itu (objek tidak ikut tenggelam di warna es dalam).
+ * sweep (30 Des 2026): uniform { value: Vector4 } = posisi garis cahaya di x lokal, lebar, kuat, kemiringan. Cahaya
+ * yang sama dengan logo partikel di ruang kontak: menyusuri objek dari kiri ke kanan, terlihat lewat es.
  */
-export function patchInnerDepth(material) {
+export function patchInnerDepth(material, sweep = { value: new Vector4(-9, 0.05, 0, 0.22) }) {
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSweep = sweep
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vIceDepth;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\n  vIceDepth = -mvPosition.z;')
+      .replace('#include <common>', '#include <common>\nvarying float vIceDepth;\nvarying vec2 vSweepXY;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n  vIceDepth = -mvPosition.z;\n  vSweepXY = position.xy;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vIceDepth;`)
+      .replace('#include <common>', `#include <common>\nvarying float vIceDepth;\nvarying vec2 vSweepXY;\nuniform vec4 uSweep;`)
+      .replace('#include <opaque_fragment>', `
+  float swD = vSweepXY.x + uSweep.w * vSweepXY.y - uSweep.x;
+  outgoingLight += uSweep.z * (exp(-swD * swD / (uSweep.y * uSweep.y)) + (swD < 0.0 ? 0.35 * exp(swD / 0.2) : 0.0)) * vec3(0.72, 0.88, 1.0);
+#include <opaque_fragment>`)
       .replace('#include <dithering_fragment>',
         `#include <dithering_fragment>\n  gl_FragColor.a = clamp(vIceDepth * ${ICE_DEPTH_SCALE.toFixed(4)}, 0.0, 1.0);`)
   }

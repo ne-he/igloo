@@ -1,7 +1,7 @@
 import { SPIN, spinRate, startAngle } from './spin.js'
 import {
   WebGLRenderTarget, FloatType, HalfFloatType, RGBAFormat, NearestFilter, ClampToEdgeWrapping, DataTexture,
-  RawShaderMaterial, ShaderMaterial, GLSL3, BufferGeometry, Float32BufferAttribute, Points, Color, Vector3,
+  RawShaderMaterial, ShaderMaterial, GLSL3, BufferGeometry, Float32BufferAttribute, Points, Color, Vector2, Vector3, Vector4,
   Matrix4, CustomBlending, AddEquation, SrcAlphaFactor, SrcColorFactor,
 } from 'three'
 import { floatSupport } from '../../engine/rtType.js'
@@ -309,9 +309,14 @@ uniform sampler2D tPos;
 uniform sampler2D tVel;
 uniform float uSize;
 uniform float uVisible;
+uniform float uRotation;
+uniform float uVolumeScale;
+uniform float uCube;
+uniform vec4 uGlint; // x periode (detik), y lama sapuan, z lebar garis, w kuat
 varying float vShade;
 varying float vSpeed;
 varying float vSpark;
+varying float vGlint;
 void main() {
   ivec2 ij = ivec2(position.xy);
   // audit visual Nov 2026: ukuran bervariasi + kilau es acak (bentuk tidak lagi rata seperti kerikil)
@@ -322,6 +327,12 @@ void main() {
   vec4 V = texelFetch(tVel, ij, 0);
   vShade = P.w;
   vSpeed = V.w;
+  // cahaya menyusuri bentuk dari kiri ke kanan (di logo NW: mengikuti garisnya dari N ke W), ikut berputar.
+  // x bentuk = -z volume (facing() di tools/volumes/build_volumes.py)
+  float along = (sin(uRotation) * P.x - cos(uRotation) * P.z) / uCube * uVolumeScale + 0.22 * P.y / uCube * uVolumeScale;
+  float head = mix(-0.75, 1.15, clamp(mod(uTime, uGlint.x) / uGlint.y, 0.0, 1.0));
+  float dist = along - head;
+  vGlint = uGlint.w * (exp(-dist * dist / (uGlint.z * uGlint.z)) + (dist < 0.0 ? 0.30 * exp(dist / 0.16) : 0.0));
   vec4 mv = modelViewMatrix * vec4(P.xyz, 1.0);
   gl_Position = projectionMatrix * mv;
   // ukuran asli: size / jarak pandang * resY / 1300
@@ -338,9 +349,11 @@ uniform vec3 uColorLight;
 uniform vec3 uColorFast;
 uniform float uShow;
 uniform vec3 uColorRim;
+uniform vec2 uFacet; // dasar dan kuat beda terang antar bidang
 varying float vShade;
 varying float vSpeed;
 varying float vSpark;
+varying float vGlint;
 void main() {
   vec2 c = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(c, c);
@@ -350,7 +363,7 @@ void main() {
   // lambert dibungkus sedikit: sisi bola yang membelakangi cahaya tidak hitam pekat
   float lambert = max(dot(n, uLightView), 0.0) * 0.65 + 0.35;
   // [?] lantai 0.4 pada bayangan sim: tanpa ini bentuk jauh lebih gelap dari ref 14 (median luminans 0.30 vs 0.43)
-  vec3 col = mix(uColorDark, uColorLight, clamp(lambert * (0.4 + 0.75 * vShade), 0.0, 1.0));
+  vec3 col = mix(uColorDark, uColorLight, clamp(lambert * (uFacet.x + uFacet.y * vShade), 0.0, 1.0));
   float fast = fit(vSpeed, 0.003, 0.005, 0.0, 1.0);
   fast *= fast;
   col = mix(col, uColorFast, fast);
@@ -358,6 +371,7 @@ void main() {
   float rim = pow(1.0 - n.z, 2.5);
   col = mix(col, uColorRim, rim * 0.55);
   col += vSpark * (1.0 - r2) * 0.6;
+  col += vGlint * (0.35 + 0.65 * n.z) * vec3(0.62, 0.82, 1.0);
   // partikel cepat sedikit transparan (motion blur murah)
   float a = 1.0 - fast * 0.5;
   // uShow 0 = netral untuk blending ini (warna 1, alpha 0 -> dst tidak berubah)
@@ -477,6 +491,11 @@ export class VolumeParticles {
         ...globals,
         tPos: { value: this.read.textures[0] },
         tVel: { value: this.read.textures[1] },
+        uRotation: this.uniforms.uRotation,
+        uVolumeScale: this.uniforms.uVolumeScale,
+        uCube: this.uniforms.uCube,
+        uGlint: { value: new Vector4(5.2, 2.0, 0.045, 0.55) },
+        uFacet: { value: new Vector2(0.24, 1.0) }, // dulu 0.4 dan 0.75: bidang pahatan logo NW nyaris satu nada
         uSize: { value: PARTICLES.size * PARTICLES.sizeTune },
         uVisible: { value: 0 },
         uShow: { value: 0 },

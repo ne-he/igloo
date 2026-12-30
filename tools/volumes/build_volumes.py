@@ -4,7 +4,8 @@ Pakai:  python tools/volumes/build_volumes.py [--res 64] [--only github,linkedin
 
 Bentuk (ruang koordinat = uvw volume 0..1, pusat 0.5, y ke atas, jarak dalam satuan uvw):
   - nw      : logo N dan W yang tersambung satu garis (konsep C pilihan Nehemiah, 3 Des 2026): batang kanan N
-              sekaligus awal garis W, jadi sambungannya membentuk puncak. Link pertama sejak 3 Des 2026.
+              sekaligus awal garis W, jadi sambungannya membentuk puncak. Link pertama sejak 3 Des 2026,
+              digambar ulang jadi pecahan es berpahat 30 Des 2026.
   - nwj     : monogram NWJ (inisial Nehemiah Wilhelmus Junaidi), huruf sans kondensed tebal yang disusun sendiri
               dari pita lurus dan kotak SDF 2D (tanpa file font), diekstrusi jadi lempeng. Link pertama 26 Okt sampai
               3 Des 2026, diganti nw. Fungsinya disimpan, file .vol-nya dipindah ke tools/volumes/unused.
@@ -40,6 +41,7 @@ Format file .vol (dibaca src/scenes/entry/volumes.js):
 """
 import argparse
 import gzip
+import math
 import os
 import struct
 import sys
@@ -50,7 +52,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 OUT = os.path.join(ROOT, 'public', 'assets', 'volumes')
 sys.path.insert(0, HERE)
-import svgpath  # noqa: E402
 
 # Path resmi (viewBox 24x24), sama dengan yang dipakai situs ICEBERG Nehemiah (icev2/src/ParticleFace.jsx).
 # Sumber: simple-icons (data path CC0). Logo dipakai untuk menautkan profil/kontak pemiliknya sendiri.
@@ -128,6 +129,7 @@ _FIELDS = {}
 def path_field(key, d, size, subpaths=None):
     """SDF 2D dari path SVG (di-cache, rasterisasi 1024 sekali per bentuk)."""
     if key not in _FIELDS:
+        import svgpath  # butuh PIL. Di sini supaya Blender (tanpa PIL) bisa membaca bentuk NW dari file ini
         _FIELDS[key] = svgpath.field_from_path(d, (0, 0, 24, 24), size, subpaths=subpaths)
     return _FIELDS[key]
 
@@ -225,46 +227,62 @@ def shape_nwj(p):
     return extrude(nwj_2d(x, y), z, NWJ['half'], NWJ['round'])
 
 
-# Logo NW tersambung (3 Des 2026, konsep C). Urutan garis: batang kiri N naik, miring turun ke kaki batang kanan,
-# batang kanan naik, lalu dari puncaknya garis W turun, naik ke puncak tengah, turun, naik ke garis atas.
-# Pusat tiap garis (x, satuan bentuk) di xs: batang kiri, batang kanan, kaki W kiri, puncak tengah, kaki W kanan,
-# ujung kanan atas. Dibandingkan dulu lewat render 2D di 512 dan 64 (resolusi volume): N selebar 0.25 bikin batang
-# kanan N dan garis pertama W menyatu jadi baji tebal, N 0.21 + garis sedikit lebih tipis membuka celahnya sampai
-# hampir separuh tinggi. Varian bertitik (bulatan di atas ujung kanan, seperti gambar konsep) terbaca "NWi", dibuang.
-# Lebar total 0.94, setengah lebar 0.46 (di bawah batas silinder clamp sim, sama seperti NWJ).
+# Logo NW berpahat (30 Des 2026). Konsepnya tetap N dan W yang tersambung satu garis (pilihan Nehemiah 3 Des 2026),
+# bentuknya digambar ulang: versi lama lempeng rata setebal 0.24 dengan 7 garis hampir tegak, begitu berputar sisinya
+# menutup celah huruf dan yang terlihat tinggal deretan papan. Sekarang tiap garis = pecahan es yang diasah: tepinya
+# tipis, punggungnya di tengah (dua bidang miring, terangnya beda), ujungnya dipotong miring seperti puncak gunung.
+# Tepi tipis = celah huruf tetap terbuka dari samping. Poligon per garis (x, y), y 0 = tengah tinggi huruf.
 NW = dict(
-    cap=0.64,
-    xs=(0.0, 0.21, 0.43, 0.55, 0.67, 0.86),
-    stem=0.074,
-    diag=0.078,  # lebar horizontal garis miring N dan dua garis luar W
-    inner=0.068,  # lebar horizontal dua garis dalam W
-    apex=0.76,  # puncak tengah W, porsi tinggi huruf dari garis dasar
-    half=0.12,  # setengah tebal lempeng
-    round=0.03,
+    low=-0.29, high=0.27,
+    z0=0.030,  # setengah tebal di tepi garis
+    slope=1.45,  # kenaikan punggung per satuan jarak dari tepi
+    cap=0.105,  # setengah tebal maksimum
 )
+NW_STROKES = [
+    [(-0.460, -0.335), (-0.360, -0.255), (-0.360, 0.230), (-0.460, 0.330)],  # batang kiri N
+    [(-0.460, 0.330), (-0.348, 0.215), (-0.098, -0.335), (-0.205, -0.255)],  # miring N
+    [(-0.198, -0.262), (-0.098, -0.335), (-0.098, 0.330), (-0.198, 0.240)],  # batang kanan N = puncak sambungan
+    [(-0.098, 0.330), (-0.180, 0.225), (0.002, -0.300), (0.098, -0.300)],  # W turun
+    [(0.002, -0.300), (0.098, -0.300), (0.206, 0.045), (0.158, 0.155)],  # W naik ke puncak tengah
+    [(0.158, 0.155), (0.114, 0.045), (0.228, -0.300), (0.322, -0.300)],  # W turun lagi
+    [(0.228, -0.300), (0.322, -0.300), (0.460, 0.355), (0.362, 0.255)],  # W naik ke ujung, sedikit di atas N
+]
 
 
-def nw_2d(x, y, P=NW):
-    """SDF 2D logo NW tersambung, dipusatkan di x = 0 dan y = 0."""
-    H, S, D, Di = P['cap'] / 2, P['stem'], P['diag'], P['inner']
-    x0 = -(P['xs'][0] + P['xs'][-1]) / 2
-    a, b, f1, m, f2, e = (x0 + v for v in P['xs'])
-    ya = -H + P['apex'] * 2 * H
-    stems = np.minimum(sd_box2(x, y, a, 0, S / 2, H), sd_box2(x, y, b, 0, S / 2, H))
-    # tepi luar garis miring rata dengan tepi batang di garis atas / dasar
-    n_diag = band(x, y, (a - S / 2 + D / 2, H), (b + S / 2 - D / 2, -H), D)
-    w_left = band(x, y, (b + S / 2 - D / 2, H), (f1, -H), D)
-    w_right = band(x, y, (f2, -H), (e, H), D)
-    w_in = np.minimum(band(x, y, (f1, -H), (m, ya), Di), band(x, y, (m, ya), (f2, -H), Di))
-    outer = np.maximum(np.minimum.reduce([n_diag, w_left, w_right]), np.abs(y) - H)
-    w_in = np.maximum(w_in, np.maximum(-H - y, y - ya))  # puncak tengah dipotong rata
-    return np.minimum.reduce([stems, outer, w_in])
+def sd_polygon(x, y, pts):
+    """SDF poligon 2D (jarak ke tiap ruas + tanda dari aturan genap ganjil)."""
+    pts = np.asarray(pts, float)
+    d = np.full(np.shape(x), 1e9)
+    s = np.ones(np.shape(x))
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        ex, ey = pts[j] - pts[i]
+        wx, wy = x - pts[i, 0], y - pts[i, 1]
+        t = np.clip((wx * ex + wy * ey) / (ex * ex + ey * ey), 0, 1)
+        d = np.minimum(d, (wx - ex * t) ** 2 + (wy - ey * t) ** 2)
+        c1, c2, c3 = y >= pts[i, 1], y < pts[j, 1], ex * wy > ey * wx
+        s = np.where((c1 & c2 & c3) | (~c1 & ~c2 & ~c3), -s, s)
+        j = i
+    return s * np.sqrt(d)
+
+
+def nw_2d(x, y):
+    """SDF 2D siluet logo NW (gabungan 7 garis)."""
+    return np.minimum.reduce([sd_polygon(x, y, q) for q in NW_STROKES])
 
 
 def shape_nw(p):
-    """Logo NW tersambung, diekstrusi jadi lempeng setebal 0.24, muka di bidang XY seperti logo lain."""
-    x, y, z = p[..., 0], p[..., 1], p[..., 2]
-    return extrude(nw_2d(x, y), z, NW['half'], NW['round'])
+    """Logo NW berpahat: tebal tiap garis naik dari tepi ke punggung. Dipakai partikel ruang kontak dan kristal About
+    (tools/blender/build_crystals.py lewat nw_mesh.npz)."""
+    x, y, z = p[..., 0], p[..., 1], np.abs(p[..., 2])
+    m = NW['slope']
+    # tiap garis punya punggung sendiri, jadi pertemuan garis jadi lipatan tajam, bukan gundukan
+    d = None
+    for q in NW_STROKES:
+        e = sd_polygon(x, y, q)
+        r = np.maximum(np.maximum((z - NW['z0'] + m * e) / math.sqrt(1 + m * m), z - NW['cap']), e)
+        d = r if d is None else np.minimum(d, r)
+    return d
 
 
 def shape_github(p):

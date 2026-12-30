@@ -1,6 +1,7 @@
 """Finalisasi aset kristal setelah build_crystals.py: bake PNG master -> WebP, glb mentah -> glb Draco.
 
-Pakai (dari root projek):  python tools/blender/finalize_crystals.py [--inner] [--geo] [--shatter]
+Pakai (dari root projek):  python tools/blender/finalize_crystals.py [--inner] [--geo] [--shatter] [--only inner1]
+  --only = cuma aset dengan awalan nama itu (bake dan glb).
   --shatter = cuma glb keping dari build_shatter.py.
   --inner = cuma bake objek dalam + semua glb, --geo = cuma glb. JANGAN jalankan tanpa opsi kalau normal kristal di
   public sudah diperkecil ke 1536 (tools/textures/shrink_normals.py): mode penuh menimpanya dengan master 2048.
@@ -32,8 +33,9 @@ def main():
     os.makedirs(GEO, exist_ok=True)
     total = 0
     geo_only, inner_only = '--geo' in sys.argv or '--shatter' in sys.argv, '--inner' in sys.argv
+    only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else ''
     for name, q in JOBS:
-        if geo_only or (inner_only and not name.startswith('inner')):
+        if geo_only or (inner_only and not name.startswith('inner')) or not name.startswith(only):
             continue
         src = os.path.join(BAKES, f'{name}.png')
         if not os.path.exists(src):
@@ -46,6 +48,8 @@ def main():
     cli = os.path.join(ROOT, 'node_modules', '@gltf-transform', 'cli', 'bin', 'cli.js')
     shatter = '--shatter' in sys.argv
     for n in ([f'shatter{k}' for k in (1, 2, 3)] if shatter else GEO_NAMES):
+        if not n.startswith(only):
+            continue
         src = os.path.join(RAW, f'{n}.glb')
         dst = os.path.join(GEO, f'{n}.glb')
         subprocess.run(['node', cli, 'draco', src, dst, '--quantize-position', '14', '--quantize-texcoord', '12',

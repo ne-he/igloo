@@ -770,30 +770,54 @@ def _join(objs):
     return objs[0]
 
 
+def _shard(name, poly, z0, slope, cap):
+    """Satu garis logo = benda cembung: poligon dengan tebal naik dari tepi ke punggung (sama dengan shape_nw)."""
+    pts = [Vector((x, 0, y)) for x, y in poly]
+    mid = sum(pts, Vector()) / len(pts)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=4.0)
+
+    def cut(co, no):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-7, plane_co=co, plane_no=no,
+                               clear_outer=True)
+        edges = [e for e in bm.edges if e.is_boundary]
+        if edges:
+            bmesh.ops.contextual_create(bm, geom=edges)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        out = (q - p).cross(Vector((0, 1, 0))).normalized()
+        if out.dot(mid - p) > 0:
+            out = -out
+        cut(p, out)
+        for side in (-1, 1):  # bidang miring: y = sisi * (z0 + slope * jarak dari tepi)
+            cut(p + Vector((0, side * z0, 0)), (Vector((0, side, 0)) + out * slope).normalized())
+    for side in (-1, 1):
+        cut(Vector((0, side * cap, 0)), Vector((0, side, 0)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    return obj_from_bm(name, bm)
+
+
 def inner_monogram():
-    """ABOUT: logo NW tersambung, sama dengan partikel ruang kontak (NW di tools/volumes/build_volumes.py)."""
-    cap, S, D, Di, apex = 0.64, 0.080, 0.084, 0.074, 0.76
-    xs = (0.0, 0.21, 0.43, 0.55, 0.67, 0.86)
-    H, half = cap / 2, 0.085
-    a, b, f1, m, f2, e = (x - (xs[0] + xs[-1]) / 2 for x in xs)
-    ya = -H + apex * cap
-    # tiap goresan = jajar genjang dengan potongan datar di atas dan bawah: (x bawah, x atas, y bawah, y atas, lebar)
-    strokes = [
-        (a, a, -H, H, S), (b, b, -H, H, S),
-        (b + S / 2 - D / 2, a - S / 2 + D / 2, -H, H, D),   # diagonal N
-        (f1, b + S / 2 - D / 2, -H, H, D),                  # turun ke kaki kiri W
-        (f1, m, -H, ya, Di), (f2, m, -H, ya, Di),           # puncak tengah W
-        (f2, e, -H, H, D),
-    ]
-    objs = []
-    for k, (xb, xt, y0, y1, w) in enumerate(strokes):
-        v = [(xb - w / 2, y0), (xb + w / 2, y0), (xt + w / 2, y1), (xt - w / 2, y1)]
-        verts = [(x, -half, y) for x, y in v] + [(x, half, y) for x, y in v]
-        faces = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
-        objs.append(obj_from_arrays(f'nw{k}', verts, faces))
-    o = _join(objs)
+    """ABOUT: logo NW berpahat, garis yang sama dengan partikel ruang kontak (NW_STROKES di build_volumes.py)."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools', 'volumes'))
+    from build_volumes import NW, NW_STROKES
+    objs = [_shard(f'nw{k}', q, NW['z0'], NW['slope'], NW['cap']) for k, q in enumerate(NW_STROKES)]
+    o = objs[0]
+    for other in objs[1:]:
+        activate(o)
+        m = o.modifiers.new('gabung', 'BOOLEAN')
+        m.operation = 'UNION'
+        m.solver = 'EXACT'
+        m.object = other
+        bpy.ops.object.modifier_apply(modifier=m.name)
+        bpy.data.objects.remove(other)
+    # rusuk ditumpulkan sedikit saja: garis tipis yang menangkap cahaya di antara dua bidang
+    apply_mod(o, 'BEVEL', width=0.0045, segments=1, limit_method='ANGLE', angle_limit=math.radians(18))
     o.rotation_euler = (0.10, -0.16, 0.30)  # condong mengikuti sumbu kristal, sisi kanan maju ke cahaya
-    return _remesh_smooth(o, 0.007, 0.5, 4)
+    activate(o)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    return o
 
 
 def inner_compass():
@@ -860,7 +884,7 @@ def inner_screens():
 
 
 INNERS = {
-    'inner1': dict(make=inner_monogram, target=6400, size=(0.86, None)),
+    'inner1': dict(make=inner_monogram, target=6400, size=(0.92, None), flat=True),
     'inner2': dict(make=inner_compass, target=6000, size=(1.30, None)),
     'inner3': dict(make=inner_screens, target=5600, size=(1.18, None)),
 }
@@ -933,7 +957,7 @@ def build_inner(name, cfg):
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     decimate_to(o, cfg['target'])
     for p in o.data.polygons:
-        p.use_smooth = True
+        p.use_smooth = not cfg.get('flat')
     smart_uv(o, 'UVMap', 66, 0.006)
     sc = bpy.context.scene
     sc.cycles.samples = INNER_SAMPLES

@@ -1,5 +1,5 @@
 import {
-  Color, Group, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, Vector2, Vector3, WebGLRenderTarget, HalfFloatType,
+  Color, Group, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget, HalfFloatType,
   LinearFilter, LinearMipmapLinearFilter, FrontSide, BackSide, PMREMGenerator, EquirectangularReflectionMapping, Raycaster,
 } from 'three'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
@@ -63,6 +63,7 @@ const FROST_RANGE = 0.2 // sim frost hanya jalan kalau kristal sedekat ini ke te
 // Detail (30 Des 2026): kulit kristal pecah jadi keping dan kamera masuk (Shatter.js, gerak di detail/flight.js).
 // still = detik sampai putaran kristal dan parallax berhenti saat dibuka, wake = sampai kembali saat ditutup.
 export const CRYSTAL_DETAIL = { still: 0.6, wake: 0.9 }
+const LOGO_SWEEP = { period: 5.2, travel: 2.2, width: 0.05, gain: 0.9, slant: 0.22 } // detik, satuan lokal logo
 const CAM_LERP = 0.035 // damping kamera scene ini saat biasa (BaseCamera), selama terbang 1 = tanpa tertinggal
 
 export const CRYSTAL_GRADE = { contrast: 1.12, pivot: 0.48, saturation: 0.62, blackPoint: 0.04, gamma: 1.45, shoulder: 0.8, tint: [0.0, 0.0, 0.004] }
@@ -112,6 +113,7 @@ export class CrystalsScene extends BaseScene {
     // 1 = berputar normal, 0 = putaran berhenti (detail terbuka). _spinLag = detik goyang yang "tertahan".
     this.spin = { value: 1 }
     this._spinLag = 0
+    this.logoSweep = { value: new Vector4(-9, LOGO_SWEEP.width, LOGO_SWEEP.gain, LOGO_SWEEP.slant) }
     // ajakan klik saat pengunjung diam (nudge.js). nudgeLog = riwayat ajakan untuk tools verifikasi.
     this.nudger = new NudgeScheduler()
     this.nudgeLog = []
@@ -192,7 +194,8 @@ export class CrystalsScene extends BaseScene {
       // objek dalam: bake plester dengan sisi terang dan gelap tegas, digambar dengan depth dibersihkan dulu, jadi
       // selalu tampil di depan dinding belakang kristal di pass A
       const innerMat = new MeshBasicMaterial({ map: innerMaps[t], color: new Color(1.0, 1.01, 1.04) })
-      if (REFRACTION === 'custom') patchInnerDepth(innerMat)
+      // logo NW (kristal pertama): cahaya menyusuri garisnya dari N ke W, sama dengan logo partikel di ruang kontak
+      if (REFRACTION === 'custom') patchInnerDepth(innerMat, t === 0 ? this.logoSweep : undefined)
       const inner = new Mesh(innerGeos[t], innerMat)
       inner.name = `inner${t + 1}`
       inner.renderOrder = 10
@@ -620,6 +623,7 @@ export class CrystalsScene extends BaseScene {
     // Saat spin = 1 lag tetap 0, jadi frame beku (freeze) identik dengan sebelum M6.
     this._spinLag += f.dt * (1 - this.spin.value)
     const wobTime = time - this._spinLag
+    this.logoSweep.value.x = lerp(-0.75, 1.3, Math.min(1, (time % LOGO_SWEEP.period) / LOGO_SWEEP.travel))
     for (const c of this.crystals) {
       const d = c.center - this.progress
       const [sx, sy, sz] = c.spin
