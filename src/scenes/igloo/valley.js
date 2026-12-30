@@ -1,6 +1,6 @@
 import {
   Mesh, Group, ShaderMaterial, PlaneGeometry, InstancedBufferGeometry, InstancedBufferAttribute,
-  BufferGeometry, Float32BufferAttribute, Color, Vector2, Vector3,
+  Vector2, Vector3,
 } from 'three'
 import '../../glsl/chunks.js'
 import { loadGeometry, loadTexture } from '../../engine/Assets.js'
@@ -9,22 +9,8 @@ import { skyUniforms, fbmJS, ridged } from './look.js'
 // Komponen lembah salju (M2), semua unlit dengan bake Cycles sendiri (tools/blender/build_valley.py).
 // Layout (posisi, skala, rotasi, renderOrder) = data hasil bedah (blueprint 5.1, skill references 01).
 const DEG = Math.PI / 180
-const GROUND_SIZE = new Vector2(1 / 24, 1 / 24)
 const MOUNTAIN_SIZE = new Vector2(1 / 20, 1 / 23)
-// Penguat linear bake salju (tanah, terrain, patch), satu objek dipakai bersama supaya bisa di-tune live.
-export const GROUND_GAIN = { value: 1.2 }
 
-export const TERRAIN_LAYOUT = [
-  { pos: [-3.76, -0.58, 12.5], scale: [0.6, 0.6, 0.6], rot: [-5.1, 0, 0], order: 1 },
-  { pos: [-17.63, -0.01, 2], scale: [1, 1, 1], rot: [2.7, 0.8, 0], order: 3 },
-  { pos: [3.12, -0.75, -1.02], scale: [1.5, 0.66, 1.5], rot: [0, 0, 0], order: 1 },
-  { pos: [6, 0.16, 15.78], scale: [1, 1, 1], rot: [1.1, 0, 7], order: 2 },
-  { pos: [16.06, 0.34, 4], scale: [1, 1, 1], rot: [0, 0, 0], order: 2 },
-]
-export const PATCH_LAYOUT = [
-  { pos: [-9.34, -1.77, 6.96], scale: 7, rot: [0, 0, 0] },
-  { pos: [-8.82, -1.35, 11.69], scale: 8, rot: [-5.5, -25.6, 0] },
-]
 export const MOUNTAIN_LAYOUT = [
   { pos: [59.53, -1, -11.84], scale: [4, 3.14, 4], rot: [4.1, -42.8, 5] },
   { pos: [1, -2.21, -23], scale: [2, 2, 2], rot: [3.5, 30, 0] },
@@ -46,18 +32,6 @@ export const MOUNTAIN_LAYOUT = [
   { pos: [381, 4, -178], scale: [16, 10, 16], rot: [0, 5, 0] },
   { pos: [-235, 0, 40], scale: [10, 8, 10], rot: [2, 15, 0] },
 ]
-// Terrain cincin luar (tambahan sendiri): mesh + bake tanah yang sama, diperbesar 2 sampai 2.6 kali, di sisi
-// kiri/kanan dan belakang lembah. Koridor depan kamera sengaja dibiarkan ke tanah jauh yang halus (tile bake
-// yang diperbesar terlalu bersudut kalau dilihat dekat). Tepinya tetap memudar ke tanah jauh.
-export const TERRAIN_FAR_LAYOUT = [
-  { pos: [-38, -1.3, 8], scale: [2, 1.3, 2], rot: [0, 10, 0], order: 0 },
-  { pos: [16, -1.1, 34], scale: [2.2, 1.5, 2.2], rot: [0, -8, 0], order: 0 },
-  { pos: [32, -0.9, 12], scale: [2.2, 1.5, -2.2], rot: [0, 5, 0], order: 0 },
-  { pos: [-36, -0.8, -20], scale: [2.4, 1.7, 2.4], rot: [0, -6, 0], order: 0 },
-  { pos: [28, -0.9, -28], scale: [2.6, 1.7, -2.6], rot: [0, 9, 0], order: 0 },
-  { pos: [-8, -1.3, -42], scale: [2.6, 1.5, 2.6], rot: [0, -3, 0], order: 0 },
-]
-
 function place(mesh, { pos, scale, rot }) {
   mesh.position.set(...pos)
   if (Array.isArray(scale)) mesh.scale.set(...scale)
@@ -76,7 +50,7 @@ const VARYINGS = /* glsl */ `
 
 // Angin bersama semua efek lembah (salju, goresan, kabut rendah, asap): satu arah, satu "waktu angin".
 // Arah (1, 0, 1) = bergerak ke kanan layar di titik istirahat kamera, sama dengan arah salju lama.
-const WIND_GLSL = /* glsl */ `
+export const WIND_GLSL = /* glsl */ `
   const vec2 WIND_DIR = vec2(0.70710678, 0.70710678);
   // waktu angin = integral kecepatan 1 + 0.6 cos(0.45 t) + 0.25 cos(1.3 t + 1): semua yang ikut angin
   // ngebut lalu melambat bersamaan (hembusan) tanpa lompatan posisi. Kecepatan 0.15 sampai 1.85 kali dasar.
@@ -97,7 +71,7 @@ const WIND_GLSL = /* glsl */ `
 
 // Salju tertiup di permukaan (spindrift): goresan memanjang searah angin, ikut waktu angin, kuat saat hembusan.
 // Butuh WIND_GLSL dan uniform tWind (wind_noise srgb, jadi sqrt mengembalikan kontras aslinya).
-const DRIFT_GLSL = /* glsl */ `
+export const DRIFT_GLSL = /* glsl */ `
   float spindrift(vec3 world, float t) {
     vec2 w = windSpace(world.xz);
     float wt = windTime(t);
@@ -111,7 +85,7 @@ const DRIFT_GLSL = /* glsl */ `
 // Kabut mulai sedikit di depan igloo dari posisi kamera mana pun: saat kamera mundur jauh igloo tetap jelas,
 // dunia di belakangnya tenggelam ke kabut, dan di kejauhan tanah menyatu tanpa jahitan dengan langit.
 // Butuh igloo_skygradient (uSkyDark, uSkyLight).
-const HAZE_GLSL = /* glsl */ `
+export const HAZE_GLSL = /* glsl */ `
   float hazeAmount(vec3 world) {
     float start = max(13.0, length(cameraPosition) - 7.0);
     float d = distance(world, cameraPosition);
@@ -127,7 +101,7 @@ const HAZE_GLSL = /* glsl */ `
 // Dihitung per permukaan (tanah, terrain, patch, tanah jauh), jadi tidak ada garis potong seperti bidang
 // kabut bertumpuk. Kepadatan dimodulasi wind noise di titik permukaan: tambal kabut tebal yang bergerak.
 // Butuh WIND_GLSL, igloo_skygradient, dan uniform tWind.
-const LOW_FOG_GLSL = /* glsl */ `
+export const LOW_FOG_GLSL = /* glsl */ `
   const float FOG_BASE = -1.2;
   const float FOG_H = 1.5;
   const float FOG_DENSITY = 0.075;
@@ -163,7 +137,7 @@ export const VALLEY_INTRO = { uProgress: { value: 1 }, uProgress2: { value: 1 } 
 
 // Shockwave intro: garis depan bergerigi (jitter mosaic nearest) dari pusat ke radius 32.
 // introReveal = alpha dunia (0 di depan garis, jadi dunia muncul dari tengah), introGlow = biru di belakang garis.
-const VALLEY_INTRO_GLSL = /* glsl */ `
+export const VALLEY_INTRO_GLSL = /* glsl */ `
   uniform float uProgress;
   uniform float uProgress2;
   uniform sampler2D tTriangles;
@@ -202,226 +176,16 @@ const VALLEY_INTRO_GLSL = /* glsl */ `
   }
 `
 
-function introUniforms(tTriangles, tMosaic) {
+export function introUniforms(tTriangles, tMosaic) {
   return { ...VALLEY_INTRO, tTriangles: { value: tTriangles }, tMosaic: { value: tMosaic } }
 }
 
-function loadIntroTextures() {
+export function loadIntroTextures() {
   // mode sama dengan Bricks.js supaya cache tekstur dipakai bersama
   return Promise.all([loadTexture('triangles_tiling.png', 'srgb-repeat'), loadTexture('mosaic.png', 'data-repeat-nearest')])
 }
 
-// Angin terrain: dua lookup memanjang yang bergerak, hanya di bagian rendah, ditambahkan ke salju terang.
-const TERRAIN_WIND = /* glsl */ `
-  float terrainWind(vec3 pos, vec3 world, float c) {
-    float t = uTime;
-    float w = texture2D(tWind, world.xz * 0.1 + world.xy * 0.1 - vec2(t * 0.25, t * 0.3)).r;
-    w *= texture2D(tWind, world.xz * 0.15 + world.xy * 0.15 - vec2(t * 0.18, t * 0.225)).r;
-    w *= 1.0 - clamp(pos.y * 0.5 + 0.75, 0.0, 1.0);
-    return w * c * 2.0;
-  }
-`
-
-/**
- * Tanah utama di bawah igloo: bake DENGAN igloo (bayangan kontak, tools/blender/build_igloo.py --only ground)
- * + glow berdenyut dari igloo + glow biru ikut mouse + angin + fade tepi. Terrain dan patch memakai
- * ground_color.webp (tanpa igloo), seperti ground_sansigloo di igloo.inc.
- */
-export async function createGround(globals, mouse) {
-  const [geo, tMap, tMapSans, tGlow, tWind, [tTri, tMosaic]] = await Promise.all([
-    loadGeometry('ground'), loadTexture('ground_color_igloo.webp', 'srgb'), loadTexture('ground_color.webp', 'srgb'),
-    loadTexture('ground_glow.webp', 'srgb'),
-    loadTexture('wind_noise.png', 'srgb-repeat'), loadIntroTextures(),
-  ])
-  const mat = new ShaderMaterial({
-    transparent: true,
-    uniforms: {
-      ...globals, ...skyUniforms(), ...introUniforms(tTri, tMosaic), tMap: { value: tMap }, tMapSans: { value: tMapSans },
-      tGlow: { value: tGlow }, tWind: { value: tWind }, uGain: GROUND_GAIN,
-      uMousePos: { value: mouse }, uUvScale: { value: GROUND_SIZE }, uAlpha: { value: 1 },
-    },
-    vertexShader: /* glsl */ `
-      #include <igloo_planaruv>
-      uniform vec3 uMousePos;
-      ${VARYINGS}
-      varying vec3 vMouseGlow;
-      void main() {
-        vPos = position;
-        vUv = planarUv(position);
-        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-        // cahaya biru di salju dekat titik mouse, makin kuat kalau titik mouse makin tinggi
-        float near = 1.0 - clamp(distance(uMousePos, vWorld * vec3(1.0, 0.0, 1.0)), 0.0, 5.0) / 5.0;
-        // rumus asli smoothstep(-0.5, 2.0, y); dilonggarkan karena bake kita lebih gelap dan mesh lebih jarang
-        vMouseGlow = near * vec3(0.5, 0.7, 1.0) * smoothstep(-1.5, 1.5, uMousePos.y);
-        vMouseGlow *= (1.0 - clamp(length(vWorld), 0.0, 9.0) / 9.0) * 2.0;
-        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <igloo_globals>
-      #include <igloo_skygradient>
-      uniform sampler2D tMap;
-      uniform sampler2D tMapSans;
-      uniform sampler2D tGlow;
-      uniform float uGain;
-      uniform sampler2D tWind;
-      uniform float uAlpha;
-      ${VARYINGS}
-      ${VALLEY_INTRO_GLSL}
-      ${WIND_GLSL}
-      ${DRIFT_GLSL}
-      ${HAZE_GLSL}
-      ${LOW_FOG_GLSL}
-      varying vec3 vMouseGlow;
-      void main() {
-        // bake dengan igloo hanya dipakai dekat kaki igloo (bayangan kontak + AO). Bayangan panjang matahari
-        // rendah (27 derajat) di bake itu terlalu gelap untuk ref 03, jadi di luar r 3.2..4.6 kembali ke bake tanpa igloo.
-        vec3 c = mix(texture2D(tMap, vUv).rgb, texture2D(tMapSans, vUv).rgb, smoothstep(3.2, 4.6, length(vPos.xz))) * uGain;
-        // glow igloo berdenyut (fase sama dengan sapuan emisi bata di M3), hanya menerangi salju terang
-        c += texture2D(tGlow, vUv).rgb * (sin(vPos.x - uTime + 3.2) * 0.5 + 0.5) * c.r;
-        c += vMouseGlow * c.r * 2.5; // asli x1, di grade kita x1 nyaris tak terlihat
-        // angin: dua lookup memanjang dikalikan, hanya di cekungan
-        float w = texture2D(tWind, vWorld.xz * 0.15 + vUv * 0.1 - uTime * 0.15).r;
-        w *= texture2D(tWind, vWorld.xz * 0.17 + vUv * 0.1 - uTime * 0.15).r;
-        w *= 1.0 - clamp(vPos.y * 0.3 + 1.1, 0.0, 1.0);
-        c = mix(c, vec3(1.0), clamp(w * 4.0, 0.0, 1.0));
-        // salju tertiup menyapu permukaan searah angin (lebih tipis dekat kaki igloo supaya bata tetap terbaca)
-        c = mix(c, vec3(1.0), spindrift(vWorld, uTime) * mix(0.12, 0.3, smoothstep(3.0, 6.0, length(vPos.xz))));
-        float d = introDist(vWorld);
-        c += introGlow(vWorld, d);
-        c = applyLowFog(c, vWorld, gl_FragCoord.xy / uResolution);
-        c = applyHaze(c, vWorld, gl_FragCoord.xy / uResolution);
-        float alpha = 1.0 - smoothstep(0.8, 1.0, length(vPos.xz) * 0.1085);
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), alpha * uAlpha * introReveal(d));
-      }
-    `,
-  })
-  const mesh = new Mesh(geo, mat)
-  mesh.renderOrder = 2
-  mesh.name = 'ground'
-  return place(mesh, { pos: [0, 0, 0], scale: 1, rot: [0, 0, 0] })
-}
-
-/** Terrain sekeliling: mesh tanah yang sama dipakai ulang 5 kali. */
-export async function createTerrain(globals) {
-  const [geo, tMap, tWind, [tTri, tMosaic]] = await Promise.all([
-    loadGeometry('ground'), loadTexture('ground_color.webp', 'srgb'), loadTexture('wind_noise.png', 'srgb-repeat'),
-    loadIntroTextures(),
-  ])
-  const mat = new ShaderMaterial({
-    transparent: true,
-    uniforms: {
-      ...globals, ...skyUniforms(), ...introUniforms(tTri, tMosaic), tMap: { value: tMap }, tWind: { value: tWind },
-      uUvScale: { value: GROUND_SIZE }, uAlpha: { value: 1 }, uGain: GROUND_GAIN,
-    },
-    vertexShader: /* glsl */ `
-      #include <igloo_planaruv>
-      ${VARYINGS}
-      void main() {
-        vPos = position;
-        vUv = planarUv(position);
-        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <igloo_globals>
-      #include <igloo_skygradient>
-      uniform sampler2D tMap;
-      uniform sampler2D tWind;
-      uniform float uAlpha;
-      uniform float uGain;
-      ${VARYINGS}
-      ${TERRAIN_WIND}
-      ${VALLEY_INTRO_GLSL}
-      ${WIND_GLSL}
-      ${DRIFT_GLSL}
-      ${HAZE_GLSL}
-      ${LOW_FOG_GLSL}
-      void main() {
-        vec3 c = texture2D(tMap, vUv).rgb * uGain;
-        c += terrainWind(vPos, vWorld, c.r);
-        c = mix(c, vec3(1.0), spindrift(vWorld, uTime) * 0.3);
-        float d = introDist(vWorld);
-        c += introGlow(vWorld, d);
-        c = applyLowFog(c, vWorld, gl_FragCoord.xy / uResolution);
-        c = applyHaze(c, vWorld, gl_FragCoord.xy / uResolution);
-        float alpha = 1.0 - smoothstep(0.85, 1.0, length(vPos.xz) * 0.1085);
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), alpha * uAlpha * introReveal(d));
-      }
-    `,
-  })
-  const group = new Group()
-  TERRAIN_LAYOUT.concat(TERRAIN_FAR_LAYOUT).forEach((t, i) => {
-    const m = place(new Mesh(geo, mat), t)
-    m.renderOrder = t.order
-    m.name = `terrain${i + 1}`
-    group.add(m)
-  })
-  return group
-}
-
-/** Patch: quad datar yang UV-nya menunjuk salju bersih di bake tanah, menambal celah depan. */
-export async function createPatches(globals) {
-  const [tMap, tWind, [tTri, tMosaic]] = await Promise.all([
-    loadTexture('ground_color.webp', 'srgb'), loadTexture('wind_noise.png', 'srgb-repeat'), loadIntroTextures(),
-  ])
-  const geo = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-  const mat = new ShaderMaterial({
-    transparent: true,
-    uniforms: {
-      ...globals, ...skyUniforms(), ...introUniforms(tTri, tMosaic), tMap: { value: tMap }, tWind: { value: tWind },
-      uAlpha: { value: 1 }, uGain: GROUND_GAIN,
-    },
-    vertexShader: /* glsl */ `
-      ${VARYINGS}
-      void main() {
-        vPos = position;
-        // sub-area bake yang bergelombang halus tanpa fitur besar (di belakang kiri igloo, x -2.3 z -6.3),
-        // supaya latar paling depan (patch terlihat di bawah layar) tetap punya relief, bukan plateau rata
-        vUv = vec2(0.403 + position.x * 0.2, 0.762 - position.z * 0.2);
-        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <igloo_globals>
-      #include <igloo_skygradient>
-      uniform sampler2D tMap;
-      uniform sampler2D tWind;
-      uniform float uAlpha;
-      uniform float uGain;
-      ${VARYINGS}
-      ${TERRAIN_WIND}
-      ${VALLEY_INTRO_GLSL}
-      ${WIND_GLSL}
-      ${DRIFT_GLSL}
-      ${HAZE_GLSL}
-      ${LOW_FOG_GLSL}
-      void main() {
-        vec3 c = texture2D(tMap, vUv).rgb * uGain;
-        c += terrainWind(vPos, vWorld, c.r);
-        c = mix(c, vec3(1.0), spindrift(vWorld, uTime) * 0.3);
-        float d = introDist(vWorld);
-        c += introGlow(vWorld, d);
-        c = applyLowFog(c, vWorld, gl_FragCoord.xy / uResolution);
-        c = applyHaze(c, vWorld, gl_FragCoord.xy / uResolution);
-        float alpha = 1.0 - smoothstep(0.3, 0.48, length(vPos.xz));
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), alpha * uAlpha * introReveal(d));
-      }
-    `,
-  })
-  const group = new Group()
-  PATCH_LAYOUT.forEach((p, i) => {
-    const m = place(new Mesh(geo, mat), p)
-    m.renderOrder = 0
-    m.name = `terrainpatch${i + 1}`
-    group.add(m)
-  })
-  return group
-}
-
-// ---------- tanah jauh: dunia yang lebih luas dari lembah bake ----------
+// ---------- tinggi tanah jauh (r > 64 di hamparan salju, snowGeometry.js) ----------
 
 const mix = (a, b, t) => a + (b - a) * t
 const smooth = (a, b, x) => {
@@ -447,119 +211,6 @@ export function farGroundHeight(x, z) {
   const kFar = smooth(130, 480, r)
   return mix(-2.2, -1.9, smooth(12, 22, r)) + kd * dunes * 1.4 + k * Math.max(0, hills - 0.35) * 16 * corridor
     + kFar * range * 26
-}
-
-// r0 kecil: tanah jauh juga ada di bawah tanah utama, jadi tepi alpha tanah utama (r 7.4 sampai 9.2) tidak bolong
-function farGroundGeometry(rings = 110, segs = 192, r0 = 1, r1 = 780) {
-  const pos = []
-  for (let i = 0; i <= rings; i++) {
-    // jarak antar cincin logaritmik: rapat dekat lembah, jarang di cakrawala
-    const r = r0 * Math.pow(r1 / r0, i / rings)
-    for (let j = 0; j <= segs; j++) {
-      const a = (j / segs) * Math.PI * 2
-      const x = Math.cos(a) * r
-      const z = Math.sin(a) * r
-      pos.push(x, farGroundHeight(x, z), z)
-    }
-  }
-  const index = []
-  const row = segs + 1
-  for (let i = 0; i < rings; i++) {
-    for (let j = 0; j < segs; j++) {
-      const a = i * row + j
-      const b = a + row
-      index.push(a, a + 1, b, b, a + 1, b + 1)
-    }
-  }
-  const geo = new BufferGeometry()
-  geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
-  geo.setIndex(index)
-  geo.computeVertexNormals()
-  return geo
-}
-
-/**
- * Tanah jauh (tambahan sendiri, bukan bagian igloo asli): cakram relief r 1 sampai 780 di bawah lembah bake.
- * Mengisi semua celah dan tepi terrain, perbukitan di sisi lembah, kaki gunung di cakrawala, lalu tenggelam
- * ke kabut gradient langit sampai menyatu tanpa jahitan. Tanpa bake: lambert palsu dengan matahari yang sama
- * dengan bake Cycles (+x, elevasi 27 derajat), warna bayangan/terang diambil dari persentil ground_color.webp,
- * butiran salju dari bake tanah di dua skala.
- */
-export async function createFarGround(globals) {
-  const [tMap, tWind, [tTri, tMosaic]] = await Promise.all([
-    loadTexture('ground_color.webp', 'srgb'), loadTexture('wind_noise.png', 'srgb-repeat'), loadIntroTextures(),
-  ])
-  const mat = new ShaderMaterial({
-    transparent: true,
-    uniforms: {
-      ...globals, ...skyUniforms(), ...introUniforms(tTri, tMosaic), tMap: { value: tMap }, tWind: { value: tWind },
-      uShadow: { value: new Color('#6b6f76') }, uLit: { value: new Color('#a8aab2') }, uGain: GROUND_GAIN,
-      uAlpha: { value: 1 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorld;
-      varying vec3 vNormal;
-      void main() {
-        vec4 w = modelMatrix * vec4(position, 1.0);
-        vWorld = w.xyz;
-        vNormal = normal;
-        gl_Position = projectionMatrix * viewMatrix * w;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <igloo_globals>
-      #include <igloo_skygradient>
-      uniform sampler2D tMap;
-      uniform sampler2D tWind;
-      uniform vec3 uShadow;
-      uniform vec3 uLit;
-      uniform float uGain;
-      uniform float uAlpha;
-      varying vec3 vWorld;
-      varying vec3 vNormal;
-      ${VALLEY_INTRO_GLSL}
-      ${WIND_GLSL}
-      ${DRIFT_GLSL}
-      ${HAZE_GLSL}
-      ${LOW_FOG_GLSL}
-      const vec3 SUN = vec3(0.891, 0.454, 0.0);
-      // tekstur bake di-clamp (dipakai bersama terrain), jadi ulang cermin dibuat manual: tanpa jahitan walau
-      // bake tidak tileable, LOD mip dari turunan uv asli supaya tidak ada garis di batas ulang
-      vec3 bakeAt(vec2 uv) {
-        vec2 m = 1.0 - abs(1.0 - mod(uv, 2.0));
-        return textureGrad(tMap, m, dFdx(uv), dFdy(uv)).rgb;
-      }
-      void main() {
-        float ndl = clamp(dot(normalize(vNormal), SUN), 0.0, 1.0);
-        vec3 c = mix(uShadow, uLit, ndl) * uGain;
-        // butiran salju: luminansi bake tanah di dua skala dan rotasi berbeda (rata-rata linear ~0.26)
-        float g1 = bakeAt(vWorld.xz / 37.0 + 0.13).g;
-        float g2 = bakeAt(mat2(0.8, -0.6, 0.6, 0.8) * vWorld.xz / 91.0 + 0.41).g;
-        c *= mix(1.0, clamp(g1 * g2 / 0.068, 0.5, 1.6), 0.55);
-        // dekat lembah (celah antar terrain bake) pakai bake tanah itu sendiri, diulang tiap 24 m, supaya
-        // celah punya bayangan dan AO yang sama dengan terrain di sekitarnya, plus sedikit gelap di cekungan
-        vec3 bake = bakeAt(vec2(vWorld.x, -vWorld.z) / 24.0 + 0.5) * uGain * mix(1.0, ndl / 0.454, 0.35);
-        c = mix(c, bake, 1.0 - smoothstep(30.0, 70.0, length(vWorld.xz)));
-        c *= mix(1.0, 0.85, smoothstep(-1.2, -2.1, vWorld.y));
-        c = mix(c, vec3(1.0), spindrift(vWorld, uTime) * 0.3);
-        float d = introDist(vWorld);
-        c += introGlow(vWorld, d);
-        // dasar tanah jauh di celah antar terrain ada 1 sampai 2 unit di bawah permukaan bake: kabut rendahnya
-        // dihitung seolah di tinggi -1 supaya celah tidak jadi "kolam" kabut terang bertepi tajam
-        c = applyLowFog(c, vec3(vWorld.x, max(vWorld.y, -1.0), vWorld.z), gl_FragCoord.xy / uResolution);
-        c = applyHaze(c, vWorld, gl_FragCoord.xy / uResolution);
-        float alpha = 1.0 - smoothstep(600.0, 770.0, length(vWorld.xz));
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), alpha * uAlpha * introReveal(d));
-      }
-    `,
-  })
-  const mesh = new Mesh(farGroundGeometry(), mat)
-  mesh.name = 'farGround'
-  // digambar paling awal di antara objek transparan: terrain bake memudar di atasnya
-  mesh.renderOrder = -1
-  mesh.frustumCulled = false
-  mesh.matrixAutoUpdate = false
-  return mesh
 }
 
 /** Gunung jauh: satu mesh dipakai 5 kali (plus cincin pegunungan tambahan), bake + kabut warna langit. */

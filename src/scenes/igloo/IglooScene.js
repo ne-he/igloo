@@ -6,8 +6,8 @@ import { createSky, SKY } from './look.js'
 import { IglooHero, getIglooIntroControls } from './Bricks.js'
 import { BrickFacts } from './BrickFacts.js'
 import { iglooFacts } from '../../content/content.js'
-import { createGround, createTerrain, createPatches, createMountains, createSnow, createSmoke, MousePoint, getValleyIntroUniforms } from './valley.js'
-import { createFarGround, createMist, createWindStreaks } from './valley.js'
+import { createMountains, createSnow, createSmoke, createMist, createWindStreaks, MousePoint, getValleyIntroUniforms } from './valley.js'
+import { createSnowfield } from './snowfield.js'
 
 // Kamera intro (blueprint 6.4): dari atas (-14, 21, 14) menatap (0, 0.5, 0), dibaurkan ke jalur timeline lewat introWeight.
 const INTRO_POSITION = new Vector3(-14, 21, 14)
@@ -28,8 +28,7 @@ const _target = new Vector3()
 export const IGLOO_GRADE = { blackPoint: 0.1, gamma: 1.1, shoulder: 0.6, saturation: 0.7, tint: [0, 0, 0.02] }
 
 /**
- * Scene 1: igloo. M2 = lembah dengan aset bake sendiri (tanah, terrain x5, patch x2, gunung x5),
- * salju, asap angin, glow mouse di salju, LUT. M3 = igloo 70 bata (Bricks.js: BatchedMesh, outline, cage, plexus).
+ * Scene 1: igloo. Satu hamparan salju utuh sampai cakrawala (snowfield.js, bake sendiri), gunung, salju, asap angin, glow mouse di salju, LUT. M3 = igloo 70 bata (Bricks.js: BatchedMesh, outline, cage, plexus).
  * Jalur kamera = data asli (blueprint 6.4): timeline 21 s di-scrub progress.
  * Titik istirahat p = 0.495 -> kamera (-13.49, 2.65, 14.43) menatap (0, 1.24, 0).
  * Fallback tanpa bake: createGround/createMountain prosedural di look.js.
@@ -52,16 +51,16 @@ export class IglooScene extends BaseScene {
     this.background = SKY.dark.clone()
     this.add(createSky(g))
     const iglooReady = IglooHero.create(g, this.mouse.value)
-    const [ground, terrain, patches, mountains, smoke] = await Promise.all([
-      createGround(g, this.mouse.value), createTerrain(g), createPatches(g), createMountains(g), createSmoke(g),
+    const [snowfield, mountains, smoke] = await Promise.all([
+      createSnowfield(g, this.mouse.value), createMountains(g), createSmoke(g),
     ])
     this.snow = createSnow(g)
     this.smoke = smoke
-    this.add(ground, terrain, patches, mountains, smoke, this.snow)
-    // dunia luas + cuaca (tambahan sendiri): tanah jauh sampai cakrawala, kabut rendah, asap melayang,
-    // selubung kabut depan kamera (ikut alpha asap intro), goresan angin (ikut alpha salju intro)
-    const [farGround, mist] = await Promise.all([createFarGround(g), createMist(g, smoke.children[0].material.uniforms.uAlpha)])
-    this.add(farGround, mist, createWindStreaks(g, this.snow.material.uniforms.uAlpha))
+    this.add(snowfield, mountains, smoke, this.snow)
+    // cuaca (tambahan sendiri): kabut rendah, asap melayang, selubung kabut depan kamera (ikut alpha asap intro),
+    // goresan angin (ikut alpha salju intro)
+    const mist = await createMist(g, smoke.children[0].material.uniforms.uAlpha)
+    this.add(mist, createWindStreaks(g, this.snow.material.uniforms.uAlpha))
     this.igloo = await iglooReady
     this.add(this.igloo)
     // hover/tap bata = fakta pendek (BrickFacts.js), labelnya digambar scene UI

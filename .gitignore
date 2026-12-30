@@ -14,3 +14,4 @@ tools/verify/out/
 # dokumen rencana / handoff AI tidak masuk repo (aturan Nehemiah)
 IGLOO_INC_BLUEPRINT.md
 tools/blender/out/
+__pycache__/
